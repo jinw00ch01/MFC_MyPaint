@@ -62,7 +62,7 @@
       <WarningLevel>Level4</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_WINDOWS;_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <LanguageStandard>stdcpp14</LanguageStandard>
+      <LanguageStandard>stdcpp17</LanguageStandard>
       <ConformanceMode>true</ConformanceMode>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
@@ -89,7 +89,7 @@
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_WINDOWS;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <LanguageStandard>stdcpp14</LanguageStandard>
+      <LanguageStandard>stdcpp17</LanguageStandard>
       <ConformanceMode>true</ConformanceMode>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
@@ -110,26 +110,72 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="CanvasView.h" />
+    <ClInclude Include="ColorPanel.h" />
+    <ClInclude Include="core\ImageView.h" />
+    <ClInclude Include="core\Inspector.h" />
+    <ClInclude Include="core\PixelOps.h" />
+    <ClInclude Include="DibImage.h" />
+    <ClInclude Include="DrawingTools.h" />
+    <ClInclude Include="framework.h" />
+    <ClInclude Include="HistogramView.h" />
+    <ClInclude Include="IconToolBar.h" />
+    <ClInclude Include="ImageClipboard.h" />
+    <ClInclude Include="ImageFile.h" />
+    <ClInclude Include="InspectionPanel.h" />
     <ClInclude Include="MyPaint.h" />
     <ClInclude Include="MyPaintDlg.h" />
-    <ClInclude Include="framework.h" />
+    <ClInclude Include="PaintDocument.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="ResizeDlg.h" />
     <ClInclude Include="Resource.h" />
+    <ClInclude Include="SelectTool.h" />
+    <ClInclude Include="ShapeTool.h" />
     <ClInclude Include="targetver.h" />
+    <ClInclude Include="TextTool.h" />
+    <ClInclude Include="Tool.h" />
+    <ClInclude Include="UndoHistory.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="CanvasView.cpp" />
+    <ClCompile Include="ColorPanel.cpp" />
+    <!-- core 폴더는 MFC에 의존하지 않으므로 미리 컴파일된 헤더(pch.h)를 쓰지 않는다. -->
+    <ClCompile Include="core\Inspector.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="core\PixelOps.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="DibImage.cpp" />
+    <ClCompile Include="DrawingTools.cpp" />
+    <ClCompile Include="HistogramView.cpp" />
+    <ClCompile Include="IconToolBar.cpp" />
+    <ClCompile Include="ImageClipboard.cpp" />
+    <ClCompile Include="ImageFile.cpp" />
+    <ClCompile Include="InspectionPanel.cpp" />
     <ClCompile Include="MyPaint.cpp" />
     <ClCompile Include="MyPaintDlg.cpp" />
+    <ClCompile Include="MyPaintDlgCommands.cpp" />
+    <ClCompile Include="PaintDocument.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="ResizeDlg.cpp" />
+    <ClCompile Include="SelectTool.cpp" />
+    <ClCompile Include="ShapeTool.cpp" />
+    <ClCompile Include="TextTool.cpp" />
+    <ClCompile Include="Tool.cpp" />
+    <ClCompile Include="UndoHistory.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="MyPaint.rc" />
   </ItemGroup>
   <ItemGroup>
     <None Include="res\MyPaint.rc2" />
+  </ItemGroup>
+  <ItemGroup>
+    <Image Include="res\MyPaint.ico" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

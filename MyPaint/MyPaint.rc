@@ -9,8 +9,9 @@
 
 #undef APSTUDIO_READONLY_SYMBOLS
 
-#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
-LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_KOR)
+LANGUAGE LANG_KOREAN, SUBLANG_DEFAULT
+#pragma code_page(65001)
 
 #ifdef APSTUDIO_INVOKED
 
@@ -46,16 +47,199 @@ END
 
 #endif
 
-IDD_MYPAINT_DIALOG DIALOGEX 0, 0, 480, 300
-STYLE DS_SETFONT | DS_FIXEDSYS | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
-EXSTYLE WS_EX_APPWINDOW
-CAPTION "MyPaint"
-FONT 9, "MS Shell Dlg", 0, 0, 0x1
+IDI_MYPAINT ICON "res\\MyPaint.ico"
+
+/////////////////////////////////////////////////////////////////////////////
+// 메뉴
+
+IDR_MAINMENU MENU
 BEGIN
-    LTEXT           "TODO: Design the paint UI.",IDC_STATIC,12,12,456,8
-    DEFPUSHBUTTON   "OK",IDOK,364,278,50,14
-    PUSHBUTTON      "Cancel",IDCANCEL,418,278,50,14
+    POPUP "파일(&F)"
+    BEGIN
+        MENUITEM "새로 만들기(&N)\tCtrl+N",             ID_FILE_NEW
+        MENUITEM "열기(&O)...\tCtrl+O",                 ID_FILE_OPEN
+        MENUITEM "저장(&S)\tCtrl+S",                    ID_FILE_SAVE
+        MENUITEM "다른 이름으로 저장(&A)...\tF12",      ID_FILE_SAVE_AS
+        MENUITEM SEPARATOR
+        MENUITEM "끝내기(&X)\tAlt+F4",                  ID_APP_EXIT
+    END
+    POPUP "편집(&E)"
+    BEGIN
+        MENUITEM "실행 취소(&U)\tCtrl+Z",               ID_EDIT_UNDO
+        MENUITEM "다시 실행(&R)\tCtrl+Y",               ID_EDIT_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "잘라내기(&T)\tCtrl+X",                ID_EDIT_CUT
+        MENUITEM "복사(&C)\tCtrl+C",                    ID_EDIT_COPY
+        MENUITEM "붙여넣기(&P)\tCtrl+V",                ID_EDIT_PASTE
+        MENUITEM "삭제(&D)\tDel",                       ID_EDIT_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "모두 선택(&A)\tCtrl+A",               ID_EDIT_SELECT_ALL
+        MENUITEM "선택 해제(&N)\tEsc",                  ID_EDIT_DESELECT
+    END
+    POPUP "보기(&V)"
+    BEGIN
+        MENUITEM "확대(&I)\tCtrl+PgUp",                 ID_VIEW_ZOOM_IN
+        MENUITEM "축소(&O)\tCtrl+PgDn",                 ID_VIEW_ZOOM_OUT
+        MENUITEM "실제 크기(&A)\tCtrl+0",               ID_VIEW_ZOOM_100
+        MENUITEM "창에 맞추기(&F)",                     ID_VIEW_ZOOM_FIT
+        MENUITEM SEPARATOR
+        MENUITEM "눈금선(400% 이상)(&G)\tCtrl+G",       ID_VIEW_GRID
+    END
+    POPUP "이미지(&I)"
+    BEGIN
+        MENUITEM "선택 영역만 남기고 자르기(&C)\tCtrl+Shift+X", ID_IMAGE_CROP
+        MENUITEM "크기 조정(&S)...\tCtrl+W",            ID_IMAGE_SCALE
+        MENUITEM "캔버스 크기(&E)...\tCtrl+E",          ID_IMAGE_CANVAS_SIZE
+        MENUITEM SEPARATOR
+        MENUITEM "오른쪽으로 90도 회전(&R)",            ID_IMAGE_ROTATE_RIGHT
+        MENUITEM "왼쪽으로 90도 회전(&L)",              ID_IMAGE_ROTATE_LEFT
+        MENUITEM "180도 회전(&T)",                      ID_IMAGE_ROTATE_180
+        MENUITEM "좌우 대칭(&H)",                       ID_IMAGE_FLIP_HORIZONTAL
+        MENUITEM "상하 대칭(&V)",                       ID_IMAGE_FLIP_VERTICAL
+        MENUITEM SEPARATOR
+        MENUITEM "그림 지우기(&W)\tCtrl+Shift+N",       ID_IMAGE_CLEAR
+    END
+    POPUP "도구(&T)"
+    BEGIN
+        MENUITEM "선택(&S)",                            ID_TOOL_SELECT
+        MENUITEM "연필(&P)",                            ID_TOOL_PENCIL
+        MENUITEM "브러시(&B)",                          ID_TOOL_BRUSH
+        MENUITEM "지우개(&E)",                          ID_TOOL_ERASER
+        MENUITEM "채우기(&F)",                          ID_TOOL_FILL
+        MENUITEM "스포이트(&K)",                        ID_TOOL_PICKER
+        MENUITEM "텍스트(&T)",                          ID_TOOL_TEXT
+        MENUITEM "돋보기(&Z)",                          ID_TOOL_ZOOM
+        MENUITEM SEPARATOR
+        MENUITEM "선(&L)",                              ID_TOOL_LINE
+        MENUITEM "사각형(&R)",                          ID_TOOL_RECTANGLE
+        MENUITEM "둥근 사각형(&U)",                     ID_TOOL_ROUND_RECT
+        MENUITEM "타원(&O)",                            ID_TOOL_ELLIPSE
+        MENUITEM "삼각형(&A)",                          ID_TOOL_TRIANGLE
+        MENUITEM SEPARATOR
+        MENUITEM "선 굵게(&I)\tCtrl++",                 ID_WIDTH_INCREASE
+        MENUITEM "선 가늘게(&D)\tCtrl+-",               ID_WIDTH_DECREASE
+    END
+    POPUP "비전 검사(&N)"
+    BEGIN
+        MENUITEM "검사 모드(&M)\tF5",                   ID_INSPECT_MODE
+        MENUITEM "이진화 영상 보기(&B)\tF6",            ID_INSPECT_BINARY
+        MENUITEM "결과를 CSV로 저장(&S)...",            ID_INSPECT_EXPORT
+    END
+    POPUP "도움말(&H)"
+    BEGIN
+        MENUITEM "사용법(&H)\tF1",                      ID_HELP_USAGE
+    END
 END
+
+/////////////////////////////////////////////////////////////////////////////
+// 단축키 (Windows 그림판과 같게 맞췄다)
+
+IDR_ACCELERATOR ACCELERATORS
+BEGIN
+    "N",            ID_FILE_NEW,            VIRTKEY, CONTROL
+    "O",            ID_FILE_OPEN,           VIRTKEY, CONTROL
+    "S",            ID_FILE_SAVE,           VIRTKEY, CONTROL
+    VK_F12,         ID_FILE_SAVE_AS,        VIRTKEY
+    "Z",            ID_EDIT_UNDO,           VIRTKEY, CONTROL
+    "Y",            ID_EDIT_REDO,           VIRTKEY, CONTROL
+    "X",            ID_EDIT_CUT,            VIRTKEY, CONTROL
+    "C",            ID_EDIT_COPY,           VIRTKEY, CONTROL
+    "V",            ID_EDIT_PASTE,          VIRTKEY, CONTROL
+    VK_DELETE,      ID_EDIT_CLEAR,          VIRTKEY
+    "A",            ID_EDIT_SELECT_ALL,     VIRTKEY, CONTROL
+    VK_PRIOR,       ID_VIEW_ZOOM_IN,        VIRTKEY, CONTROL
+    VK_NEXT,        ID_VIEW_ZOOM_OUT,       VIRTKEY, CONTROL
+    "0",            ID_VIEW_ZOOM_100,       VIRTKEY, CONTROL
+    "G",            ID_VIEW_GRID,           VIRTKEY, CONTROL
+    "X",            ID_IMAGE_CROP,          VIRTKEY, CONTROL, SHIFT
+    "W",            ID_IMAGE_SCALE,         VIRTKEY, CONTROL
+    "E",            ID_IMAGE_CANVAS_SIZE,   VIRTKEY, CONTROL
+    "N",            ID_IMAGE_CLEAR,         VIRTKEY, CONTROL, SHIFT
+    VK_ADD,         ID_WIDTH_INCREASE,      VIRTKEY, CONTROL
+    VK_OEM_PLUS,    ID_WIDTH_INCREASE,      VIRTKEY, CONTROL
+    VK_SUBTRACT,    ID_WIDTH_DECREASE,      VIRTKEY, CONTROL
+    VK_OEM_MINUS,   ID_WIDTH_DECREASE,      VIRTKEY, CONTROL
+    VK_F5,          ID_INSPECT_MODE,        VIRTKEY
+    VK_F6,          ID_INSPECT_BINARY,      VIRTKEY
+    VK_F1,          ID_HELP_USAGE,          VIRTKEY
+END
+
+/////////////////////////////////////////////////////////////////////////////
+// 대화 상자
+
+// 여기에 있는 컨트롤의 위치는 CMyPaintDlg::Layout()이 창 크기에 맞춰 다시 정한다.
+IDD_MYPAINT_DIALOG DIALOGEX 0, 0, 600, 380
+STYLE DS_SETFONT | WS_POPUP | WS_CLIPCHILDREN | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+EXSTYLE WS_EX_APPWINDOW | WS_EX_ACCEPTFILES
+CAPTION "MyPaint"
+MENU IDR_MAINMENU
+FONT 9, "맑은 고딕", 400, 0, 0x81
+BEGIN
+    LTEXT           "굵기",IDC_WIDTH_LABEL,6,24,18,10
+    CONTROL         "",IDC_WIDTH,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | WS_TABSTOP,24,22,80,14
+    LTEXT           "3px",IDC_WIDTH_VALUE,106,24,22,10
+    CONTROL         "테두리",IDC_OUTLINE,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,132,24,36,10
+    CONTROL         "채우기",IDC_FILL,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,172,24,36,10
+    PUSHBUTTON      "글꼴...",IDC_FONT,212,22,36,14
+    PUSHBUTTON      "색 편집...",IDC_EDIT_COLOR,400,22,44,14
+END
+
+IDD_RESIZE DIALOGEX 0, 0, 200, 122
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "크기 조정"
+FONT 9, "맑은 고딕", 400, 0, 0x81
+BEGIN
+    LTEXT           "",IDC_CURRENT_SIZE,10,10,180,10
+    CONTROL         "그림을 늘이거나 줄이기",IDC_MODE_SCALE,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,10,26,180,10
+    CONTROL         "그림은 그대로 두고 캔버스 크기만 바꾸기",IDC_MODE_CANVAS,"Button",BS_AUTORADIOBUTTON,10,39,180,10
+    LTEXT           "너비",IDC_STATIC,10,58,20,10
+    EDITTEXT        IDC_NEW_WIDTH,32,56,42,13,ES_AUTOHSCROLL | ES_NUMBER | WS_GROUP
+    LTEXT           "높이",IDC_STATIC,86,58,20,10
+    EDITTEXT        IDC_NEW_HEIGHT,108,56,42,13,ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT           "픽셀",IDC_STATIC,154,58,30,10
+    CONTROL         "가로세로 비율 유지",IDC_KEEP_RATIO,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,10,76,120,10
+    DEFPUSHBUTTON   "확인",IDOK,86,100,50,14
+    PUSHBUTTON      "취소",IDCANCEL,140,100,50,14
+END
+
+IDD_INSPECTION DIALOGEX 0, 0, 176, 330
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_CLIPCHILDREN
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 9, "맑은 고딕", 400, 0, 0x81
+BEGIN
+    CTEXT           "OK",IDC_VERDICT,6,6,44,24,SS_CENTERIMAGE
+    LTEXT           "",IDC_SUMMARY,55,8,117,20
+    LTEXT           "",IDC_ROI,6,35,166,9
+
+    LTEXT           "결함 종류",IDC_STATIC,6,51,36,9
+    CONTROL         "어두운 결함",IDC_POLARITY_DARK,"Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,46,50,56,10
+    CONTROL         "밝은 결함",IDC_POLARITY_BRIGHT,"Button",BS_AUTORADIOBUTTON,106,50,56,10
+
+    CONTROL         "",IDC_HISTOGRAM,"Static",SS_BLACKFRAME | WS_GROUP,6,65,164,40
+    LTEXT           "임계값",IDC_STATIC,6,111,26,9
+    CONTROL         "",IDC_THRESHOLD,"msctls_trackbar32",TBS_BOTH | TBS_NOTICKS | WS_TABSTOP,32,109,118,13
+    RTEXT           "128",IDC_THRESHOLD_VALUE,152,111,18,9
+    CONTROL         "Otsu로 자동 결정",IDC_AUTO_THRESHOLD,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,6,126,76,10
+    CONTROL         "이진화 영상 보기",IDC_SHOW_BINARY,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,90,126,80,10
+
+    LTEXT           "면적 필터(px)",IDC_STATIC,6,144,54,9
+    EDITTEXT        IDC_MIN_AREA,66,142,44,12,ES_AUTOHSCROLL | ES_NUMBER
+    CTEXT           "~",IDC_STATIC,111,144,10,9
+    EDITTEXT        IDC_MAX_AREA,122,142,48,12,ES_AUTOHSCROLL | ES_NUMBER
+    RTEXT           "최대 0은 제한 없음",IDC_STATIC,66,156,104,9
+    LTEXT           "허용 개수",IDC_STATIC,6,171,54,9
+    EDITTEXT        IDC_ALLOWED_COUNT,66,169,44,12,ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT           "이하면 OK",IDC_STATIC,114,171,56,9
+    LTEXT           "허용 면적 합계",IDC_STATIC,6,186,58,9
+    EDITTEXT        IDC_ALLOWED_AREA,66,184,44,12,ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT           "px 이하면 OK",IDC_STATIC,114,186,56,9
+
+    CONTROL         "",IDC_DEFECT_LIST,"SysListView32",LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP,6,202,164,104
+    PUSHBUTTON      "결과를 CSV로 저장...",IDC_EXPORT_CSV,6,310,164,15
+END
+
+/////////////////////////////////////////////////////////////////////////////
+// 버전 정보
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 1,0,0,1
@@ -72,7 +256,7 @@ VS_VERSION_INFO VERSIONINFO
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
-        BLOCK "040904B0"
+        BLOCK "041204B0"
         BEGIN
             VALUE "FileDescription", "MyPaint"
             VALUE "FileVersion", "1.0.0.1"
@@ -84,7 +268,7 @@ BEGIN
     END
     BLOCK "VarFileInfo"
     BEGIN
-        VALUE "Translation", 0x409, 1200
+        VALUE "Translation", 0x412, 1200
     END
 END
 
