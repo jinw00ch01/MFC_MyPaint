@@ -1,0 +1,959 @@
+=== CanvasView.h
+     1	﻿#pragma once
+     2	
+     3	#include "PaintDocument.h"
+     4	#include "Tool.h"
+     5	#include "core/Inspector.h"
+     6	
+     7	// 캔버스에서 일어난 일을 전달받는 쪽(주 대화 상자)이 구현한다.
+     8	class CanvasListener
+     9	{
+    10	public:
+    11	    virtual ~CanvasListener() = default;
+    12	    virtual void OnCanvasPointerMoved(const CPoint* imagePoint) = 0; // 그림 밖이면 nullptr
+    13	    virtual void OnCanvasViewChanged() = 0;                          // 배율이 바뀜
+    14	    virtual void OnCanvasChanged() = 0;                              // 그림이나 선택 영역이 바뀜
+    15	    virtual void OnColorPicked(COLORREF color, bool asColor2) = 0;
+    16	};
+    17	
+    18	// 그림을 보여 주는 창. 배율과 스크롤을 관리하고, 마우스 입력을 그림 좌표로 바꿔 도구에 전달한다.
+    19	// 선택 테두리, 눈금선, 검사 결과는 화면에만 겹쳐 그리므로 그림 자체는 바뀌지 않는다.
+    20	class CCanvasView : public CWnd
+    21	{
+    22	public:
+    23	    CCanvasView(PaintDocument& document, const DrawSettings& settings, CanvasListener& listener);
+    24	
+    25	    BOOL Create(CWnd* parent, UINT id);
+    26	
+    27	    PaintDocument& Document() const { return m_document; }
+    28	    const DrawSettings& Settings() const { return m_settings; }
+    29	    CanvasListener& Listener() const { return m_listener; }
+    30	
+    31	    // ---- 도구 ----
+    32	    void SetTool(ToolType type);
+    33	    void FinishTool(); // 입력 중인 글처럼 끝나지 않은 일을 확정한다
+    34	    void CancelTool(); // Esc: 끌기, 글 입력, 선택 영역을 취소한다
+    35	    void SettingsChanged();
+    36	    bool IsDragging() const { return m_drag != Drag::None; }
+    37	
+    38	    // ---- 보기 ----
+    39	    double Zoom() const { return m_zoom; }
+    40	    void SetZoom(double zoom, CPoint anchor); // anchor가 가리키는 그림 위치를 제자리에 둔다
+    41	    void ZoomStep(int direction, CPoint anchor);
+    42	    void ZoomStep(int direction);
+    43	    void ZoomToFit();
+    44	    bool IsGridVisible() const { return m_showGrid; }
+    45	    void ShowGrid(bool show);
+    46	    CPoint VisibleTopLeft() const; // 화면 왼쪽 위에 보이는 그림 좌표
+    47	
+    48	    CPoint ClientToImage(CPoint point) const;
+    49	    CPoint ImageToClient(CPoint point) const;
+    50	    CRect ImageToClient(const CRect& rc) const;
+    51	
+    52	    // ---- 다시 그리기 ----
+    53	    void InvalidateImage(const CRect& imageRect);
+    54	    void NotifyChanged(); // 그림이나 선택 영역이 바뀐 뒤 화면과 주 대화 상자를 갱신한다
+    55	    void DrawDashedFrame(CDC& dc, const CRect& rc) const;
+    56	
+    57	    // ---- 비전 검사 결과 겹쳐 보기 ----
+    58	    // result는 다음 호출 때까지 살아 있어야 한다. nullptr이면 겹쳐 그리지 않는다.
+    59	    void SetInspection(const core::InspectionResult* result, bool showBinary);
+    60	    void HighlightDefect(int index); // -1이면 강조하지 않는다
+    61	
+    62	protected:
+    63	    afx_msg void OnPaint();
+    64	    afx_msg BOOL OnEraseBkgnd(CDC* dc);
+    65	    afx_msg void OnSize(UINT type, int width, int height);
+    66	    afx_msg void OnHScroll(UINT code, UINT position, CScrollBar* bar);
+    67	    afx_msg void OnVScroll(UINT code, UINT position, CScrollBar* bar);
+    68	    afx_msg BOOL OnMouseWheel(UINT flags, short delta, CPoint screenPoint);
+    69	    afx_msg void OnMouseHWheel(UINT flags, short delta, CPoint screenPoint);
+    70	    afx_msg void OnLButtonDown(UINT flags, CPoint point);
+    71	    afx_msg void OnLButtonUp(UINT flags, CPoint point);
+    72	    afx_msg void OnRButtonDown(UINT flags, CPoint point);
+    73	    afx_msg void OnRButtonUp(UINT flags, CPoint point);
+    74	    afx_msg void OnMouseMove(UINT flags, CPoint point);
+    75	    afx_msg void OnMouseLeave();
+    76	    afx_msg void OnCaptureChanged(CWnd* newOwner);
+    77	    afx_msg BOOL OnSetCursor(CWnd* window, UINT hitTest, UINT message);
+    78	    afx_msg void OnKeyDown(UINT key, UINT repeatCount, UINT flags);
+    79	    afx_msg UINT OnGetDlgCode();
+    80	    afx_msg void OnClose();
+    81	    DECLARE_MESSAGE_MAP()
+    82	
+    83	private:
+    84	    enum class Drag
+    85	    {
+    86	        None,
+    87	        Tool,   // 도구가 마우스를 쓰는 중
+    88	        Resize, // 캔버스 크기 조절점을 끄는 중
+    89	    };
+    90	    enum class Handle
+    91	    {
+    92	        None,
+    93	        Right,
+    94	        Bottom,
+    95	        Corner,
+    96	    };
+    97	
+    98	    void BeginDrag(UINT flags, CPoint point, bool rightButton);
+    99	    void EndDrag(UINT flags, CPoint point, bool rightButton);
+   100	    PointerEvent MakeEvent(UINT flags, CPoint point) const;
+   101	
+   102	    int Scale(int value) const; // 96 DPI 기준 길이를 현재 DPI에 맞춘다
+   103	    CSize ContentSize() const;
+   104	    void UpdateScrollBars();
+   105	    void ScrollTo(CPoint position);
+   106	    void HandleScroll(int bar, UINT code);
+   107	
+   108	    CRect HandleRect(Handle handle) const;
+   109	    Handle HandleAt(CPoint point) const;
+   110	
+   111	    void DrawCanvas(CDC& dc, const CRect& dirty) const;
+   112	    void DrawPixels(CDC& dc, const DibImage& image, CPoint position, const CRect& visible) const;
+   113	    void DrawGrid(CDC& dc, const CRect& visible) const;
+   114	    void DrawDefects(CDC& dc, const CRect& dirty) const;
+   115	    void DrawHandles(CDC& dc) const;
+   116	
+   117	    PaintDocument& m_document;
+   118	    const DrawSettings& m_settings;
+   119	    CanvasListener& m_listener;
+   120	    std::unique_ptr<Tool> m_tool;
+   121	
+   122	    double m_zoom = 1.0;
+   123	    CPoint m_scroll{ 0, 0 }; // 스크롤한 거리(화면 픽셀)
+   124	    bool m_showGrid = false;
+   125	    int m_wheelRemainder = 0;
+   126	
+   127	    Drag m_drag = Drag::None;
+   128	    bool m_rightButton = false;
+   129	    Handle m_handle = Handle::None;
+   130	    CSize m_newSize{ 0, 0 }; // 크기 조절점을 끄는 동안의 새 캔버스 크기
+   131	    bool m_trackingLeave = false;
+   132	
+   133	    const core::InspectionResult* m_inspection = nullptr;
+   134	    DibImage m_binaryImage; // 이진화 영상 보기를 켰을 때만 있다
+   135	    int m_highlighted = -1;
+   136	
+   137	    CBitmap m_backBuffer; // 깜박임을 막기 위한 뒷면 버퍼
+   138	    CSize m_backBufferSize{ 0, 0 };
+   139	};
+=== CanvasView.cpp
+     1	﻿#include "pch.h"
+     2	#include "CanvasView.h"
+     3	
+     4	#ifdef _DEBUG
+     5	#define new DEBUG_NEW
+     6	#endif
+     7	
+     8	namespace
+     9	{
+    10	
+    11	constexpr double kZoomLevels[]{ 0.125, 0.25, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16 };
+    12	constexpr double kMinZoomForGrid = 4.0;
+    13	
+    14	constexpr COLORREF kWorkspaceColor = RGB(203, 211, 223);
+    15	constexpr COLORREF kDefectColor = RGB(230, 0, 35);
+    16	constexpr COLORREF kHighlightColor = RGB(0, 102, 255);
+    17	
+    18	constexpr int kMargin = 8; // 창 가장자리와 그림 사이의 간격(96 DPI 기준)
+    19	constexpr int kHandleSize = 7;
+    20	
+    21	CRect ToCRect(const core::Rect& rc)
+    22	{
+    23	    return CRect(CPoint(rc.x, rc.y), CSize(rc.width, rc.height));
+    24	}
+    25	
+    26	} // namespace
+    27	
+    28	BEGIN_MESSAGE_MAP(CCanvasView, CWnd)
+    29	    ON_WM_PAINT()
+    30	    ON_WM_ERASEBKGND()
+    31	    ON_WM_SIZE()
+    32	    ON_WM_HSCROLL()
+    33	    ON_WM_VSCROLL()
+    34	    ON_WM_MOUSEWHEEL()
+    35	    ON_WM_MOUSEHWHEEL()
+    36	    ON_WM_LBUTTONDOWN()
+    37	    ON_WM_LBUTTONUP()
+    38	    ON_WM_RBUTTONDOWN()
+    39	    ON_WM_RBUTTONUP()
+    40	    ON_WM_MOUSEMOVE()
+    41	    ON_WM_MOUSELEAVE()
+    42	    ON_WM_CAPTURECHANGED()
+    43	    ON_WM_SETCURSOR()
+    44	    ON_WM_KEYDOWN()
+    45	    ON_WM_GETDLGCODE()
+    46	    ON_WM_CLOSE()
+    47	END_MESSAGE_MAP()
+    48	
+    49	CCanvasView::CCanvasView(PaintDocument& document, const DrawSettings& settings, CanvasListener& listener)
+    50	    : m_document(document), m_settings(settings), m_listener(listener)
+    51	{
+    52	}
+    53	
+    54	BOOL CCanvasView::Create(CWnd* parent, UINT id)
+    55	{
+    56	    const CString className = AfxRegisterWndClass(0, nullptr, nullptr, nullptr);
+    57	    const DWORD style = WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_TABSTOP | WS_HSCROLL | WS_VSCROLL;
+    58	    m_tool = CreateTool(ToolType::Pencil, *this);
+    59	    return CWnd::CreateEx(0, className, L"캔버스", style, CRect(0, 0, 0, 0), parent, id);
+    60	}
+    61	
+    62	int CCanvasView::Scale(int value) const
+    63	{
+    64	    return ::MulDiv(value, static_cast<int>(::GetDpiForWindow(GetSafeHwnd())), 96);
+    65	}
+    66	
+    67	// ---------------------------------------------------------------- 도구
+    68	
+    69	void CCanvasView::SetTool(ToolType type)
+    70	{
+    71	    if (IsDragging())
+    72	    {
+    73	        CancelTool();
+    74	    }
+    75	    FinishTool();
+    76	    if (type != ToolType::Select && m_document.HasSelection())
+    77	    {
+    78	        m_document.Deselect(); // 그림판처럼 다른 도구를 고르면 선택을 푼다.
+    79	        NotifyChanged();
+    80	    }
+    81	    m_tool = CreateTool(type, *this);
+    82	}
+    83	
+    84	void CCanvasView::FinishTool()
+    85	{
+    86	    m_tool->Finish();
+    87	}
+    88	
+    89	void CCanvasView::CancelTool()
+    90	{
+    91	    const bool wasDragging = IsDragging();
+    92	    m_drag = Drag::None; // ReleaseCapture가 부르는 OnCaptureChanged에서 두 번 취소하지 않게 먼저 바꾼다.
+    93	    if (wasDragging)
+    94	    {
+    95	        ReleaseCapture();
+    96	    }
+    97	    m_tool->Cancel();
+    98	    NotifyChanged();
+    99	}
+   100	
+   101	void CCanvasView::SettingsChanged()
+   102	{
+   103	    m_tool->OnSettingsChanged();
+   104	}
+   105	
+   106	PointerEvent CCanvasView::MakeEvent(UINT flags, CPoint point) const
+   107	{
+   108	    PointerEvent e;
+   109	    e.point = ClientToImage(point);
+   110	    e.rightButton = m_rightButton;
+   111	    e.shift = (flags & MK_SHIFT) != 0;
+   112	    e.ctrl = (flags & MK_CONTROL) != 0;
+   113	    return e;
+   114	}
+   115	
+   116	void CCanvasView::BeginDrag(UINT flags, CPoint point, bool rightButton)
+   117	{
+   118	    if (IsDragging())
+   119	    {
+   120	        CancelTool(); // 끄는 중에 다른 단추를 누르면 그림판처럼 그리던 것을 취소한다.
+   121	        return;
+   122	    }
+   123	
+   124	    SetFocus();
+   125	    SetCapture();
+   126	    m_rightButton = rightButton;
+   127	    m_handle = rightButton ? Handle::None : HandleAt(point);
+   128	    if (m_handle != Handle::None)
+   129	    {
+   130	        FinishTool();
+   131	        m_drag = Drag::Resize;
+   132	        m_newSize = m_document.Size();
+   133	        return;
+   134	    }
+   135	    m_drag = Drag::Tool;
+   136	    m_tool->OnPress(MakeEvent(flags, point));
+   137	}
+   138	
+   139	void CCanvasView::EndDrag(UINT flags, CPoint point, bool rightButton)
+   140	{
+   141	    if (!IsDragging() || rightButton != m_rightButton)
+   142	    {
+   143	        return;
+   144	    }
+   145	    const Drag finished = m_drag;
+   146	    m_drag = Drag::None; // ReleaseCapture가 부르는 OnCaptureChanged를 취소로 오해하지 않게 먼저 바꾼다.
+   147	    ReleaseCapture();
+   148	
+   149	    if (finished == Drag::Tool)
+   150	    {
+   151	        m_tool->OnRelease(MakeEvent(flags, point));
+   152	    }
+   153	    else if (m_newSize != m_document.Size())
+   154	    {
+   155	        m_document.ResizeCanvas(m_newSize, m_settings.color2);
+   156	    }
+   157	    NotifyChanged();
+   158	}
+   159	
+   160	void CCanvasView::OnLButtonDown(UINT flags, CPoint point)
+   161	{
+   162	    BeginDrag(flags, point, false);
+   163	}
+   164	
+   165	void CCanvasView::OnRButtonDown(UINT flags, CPoint point)
+   166	{
+   167	    BeginDrag(flags, point, true);
+   168	}
+   169	
+   170	void CCanvasView::OnLButtonUp(UINT flags, CPoint point)
+   171	{
+   172	    EndDrag(flags, point, false);
+   173	}
+   174	
+   175	void CCanvasView::OnRButtonUp(UINT flags, CPoint point)
+   176	{
+   177	    EndDrag(flags, point, true);
+   178	}
+   179	
+   180	void CCanvasView::OnMouseMove(UINT flags, CPoint point)
+   181	{
+   182	    const CPoint imagePoint = ClientToImage(point);
+   183	    if (m_drag == Drag::Tool)
+   184	    {
+   185	        m_tool->OnDrag(MakeEvent(flags, point));
+   186	    }
+   187	    else if (m_drag == Drag::Resize)
+   188	    {
+   189	        CSize size = m_document.Size();
+   190	        if (m_handle != Handle::Bottom)
+   191	        {
+   192	            size.cx = std::max(1L, imagePoint.x);
+   193	        }
+   194	        if (m_handle != Handle::Right)
+   195	        {
+   196	            size.cy = std::max(1L, imagePoint.y);
+   197	        }
+   198	        if (DibImage::IsValidSize(size.cx, size.cy))
+   199	        {
+   200	            m_newSize = size;
+   201	            Invalidate(FALSE);
+   202	        }
+   203	    }
+   204	
+   205	    const bool inside = IsDragging() || m_document.Image().Bounds().PtInRect(imagePoint);
+   206	    m_listener.OnCanvasPointerMoved(inside ? &imagePoint : nullptr);
+   207	
+   208	    if (!m_trackingLeave)
+   209	    {
+   210	        TRACKMOUSEEVENT track{ sizeof(track), TME_LEAVE, m_hWnd, 0 };
+   211	        m_trackingLeave = ::TrackMouseEvent(&track) != FALSE;
+   212	    }
+   213	}
+   214	
+   215	void CCanvasView::OnMouseLeave()
+   216	{
+   217	    m_trackingLeave = false;
+   218	    m_listener.OnCanvasPointerMoved(nullptr);
+   219	}
+   220	
+   221	void CCanvasView::OnCaptureChanged(CWnd* newOwner)
+   222	{
+   223	    if (IsDragging())
+   224	    {
+   225	        m_drag = Drag::None;
+   226	        m_tool->Cancel();
+   227	        NotifyChanged();
+   228	    }
+   229	    CWnd::OnCaptureChanged(newOwner);
+   230	}
+   231	
+   232	BOOL CCanvasView::OnSetCursor(CWnd* window, UINT hitTest, UINT message)
+   233	{
+   234	    if (hitTest != HTCLIENT || window != this)
+   235	    {
+   236	        return CWnd::OnSetCursor(window, hitTest, message);
+   237	    }
+   238	
+   239	    CPoint point;
+   240	    ::GetCursorPos(&point);
+   241	    ScreenToClient(&point);
+   242	    switch (m_drag == Drag::Resize ? m_handle : HandleAt(point))
+   243	    {
+   244	    case Handle::Right:
+   245	        ::SetCursor(::LoadCursor(nullptr, IDC_SIZEWE));
+   246	        break;
+   247	    case Handle::Bottom:
+   248	        ::SetCursor(::LoadCursor(nullptr, IDC_SIZENS));
+   249	        break;
+   250	    case Handle::Corner:
+   251	        ::SetCursor(::LoadCursor(nullptr, IDC_SIZENWSE));
+   252	        break;
+   253	    case Handle::None:
+   254	        ::SetCursor(m_tool->Cursor(ClientToImage(point)));
+   255	        break;
+   256	    }
+   257	    return TRUE;
+   258	}
+   259	
+   260	UINT CCanvasView::OnGetDlgCode()
+   261	{
+   262	    return DLGC_WANTARROWS | DLGC_WANTCHARS; // 방향키를 대화 상자의 포커스 이동에 뺏기지 않는다.
+   263	}
+   264	
+   265	void CCanvasView::OnKeyDown(UINT key, UINT repeatCount, UINT flags)
+   266	{
+   267	    CPoint step(0, 0);
+   268	    switch (key)
+   269	    {
+   270	    case VK_LEFT:
+   271	        step.x = -1;
+   272	        break;
+   273	    case VK_RIGHT:
+   274	        step.x = 1;
+   275	        break;
+   276	    case VK_UP:
+   277	        step.y = -1;
+   278	        break;
+   279	    case VK_DOWN:
+   280	        step.y = 1;
+   281	        break;
+   282	    default:
+   283	        CWnd::OnKeyDown(key, repeatCount, flags);
+   284	        return;
+   285	    }
+   286	
+   287	    if (IsDragging())
+   288	    {
+   289	        return;
+   290	    }
+   291	    if (m_document.HasSelection())
+   292	    {
+   293	        m_document.LiftSelection(m_settings.color2);
+   294	        m_document.MoveSelectionTo(m_document.Selection().TopLeft() + step);
+   295	        NotifyChanged();
+   296	    }
+   297	    else
+   298	    {
+   299	        ScrollTo(m_scroll + CPoint(step.x * Scale(32), step.y * Scale(32)));
+   300	    }
+   301	}
+   302	
+   303	void CCanvasView::OnClose()
+   304	{
+   305	    // 여러 줄 입력 상자는 Esc를 받으면 부모에게 WM_CLOSE를 보낸다. 캔버스가 없어지지 않게 막는다.
+   306	}
+   307	
+   308	// ---------------------------------------------------------------- 좌표, 배율, 스크롤
+   309	
+   310	CPoint CCanvasView::ClientToImage(CPoint point) const
+   311	{
+   312	    const int margin = Scale(kMargin);
+   313	    return CPoint(static_cast<int>(std::floor((point.x + m_scroll.x - margin) / m_zoom)),
+   314	        static_cast<int>(std::floor((point.y + m_scroll.y - margin) / m_zoom)));
+   315	}
+   316	
+   317	CPoint CCanvasView::ImageToClient(CPoint point) const
+   318	{
+   319	    const int margin = Scale(kMargin);
+   320	    return CPoint(static_cast<int>(std::lround(point.x * m_zoom)) - m_scroll.x + margin,
+   321	        static_cast<int>(std::lround(point.y * m_zoom)) - m_scroll.y + margin);
+   322	}
+   323	
+   324	CRect CCanvasView::ImageToClient(const CRect& rc) const
+   325	{
+   326	    return CRect(ImageToClient(rc.TopLeft()), ImageToClient(rc.BottomRight()));
+   327	}
+   328	
+   329	CPoint CCanvasView::VisibleTopLeft() const
+   330	{
+   331	    const CPoint topLeft = ClientToImage(CPoint(0, 0));
+   332	    return CPoint(std::max(0L, topLeft.x), std::max(0L, topLeft.y));
+   333	}
+   334	
+   335	CSize CCanvasView::ContentSize() const
+   336	{
+   337	    const int extra = 2 * Scale(kMargin) + Scale(kHandleSize);
+   338	    return CSize(static_cast<int>(std::ceil(m_document.Size().cx * m_zoom)) + extra,
+   339	        static_cast<int>(std::ceil(m_document.Size().cy * m_zoom)) + extra);
+   340	}
+   341	
+   342	void CCanvasView::UpdateScrollBars()
+   343	{
+   344	    // 한쪽 스크롤 막대가 나타나거나 사라지면 다른 쪽 길이가 달라지므로 두 번 맞춘다.
+   345	    for (int pass = 0; pass < 2; ++pass)
+   346	    {
+   347	        const CSize content = ContentSize();
+   348	        CRect client;
+   349	        GetClientRect(&client);
+   350	        m_scroll.x = std::clamp(m_scroll.x, 0L, std::max(0L, content.cx - client.Width()));
+   351	        m_scroll.y = std::clamp(m_scroll.y, 0L, std::max(0L, content.cy - client.Height()));
+   352	
+   353	        SCROLLINFO info{ sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS };
+   354	        info.nMax = content.cx - 1;
+   355	        info.nPage = client.Width();
+   356	        info.nPos = m_scroll.x;
+   357	        SetScrollInfo(SB_HORZ, &info);
+   358	
+   359	        GetClientRect(&client);
+   360	        info.nMax = content.cy - 1;
+   361	        info.nPage = client.Height();
+   362	        info.nPos = m_scroll.y;
+   363	        SetScrollInfo(SB_VERT, &info);
+   364	    }
+   365	}
+   366	
+   367	void CCanvasView::ScrollTo(CPoint position)
+   368	{
+   369	    const CPoint before = m_scroll;
+   370	    m_scroll = position;
+   371	    UpdateScrollBars();
+   372	    if (m_scroll != before)
+   373	    {
+   374	        Invalidate(FALSE);
+   375	        m_tool->OnViewChanged();
+   376	    }
+   377	}
+   378	
+   379	void CCanvasView::HandleScroll(int bar, UINT code)
+   380	{
+   381	    SCROLLINFO info{ sizeof(info), SIF_ALL };
+   382	    GetScrollInfo(bar, &info, SIF_ALL);
+   383	
+   384	    int position = info.nPos;
+   385	    const int page = static_cast<int>(info.nPage);
+   386	    switch (code)
+   387	    {
+   388	    case SB_LINELEFT: // SB_LINEUP과 값이 같다. 아래도 마찬가지다.
+   389	        position -= Scale(32);
+   390	        break;
+   391	    case SB_LINERIGHT:
+   392	        position += Scale(32);
+   393	        break;
+   394	    case SB_PAGELEFT:
+   395	        position -= page;
+   396	        break;
+   397	    case SB_PAGERIGHT:
+   398	        position += page;
+   399	        break;
+   400	    case SB_THUMBTRACK:
+   401	    case SB_THUMBPOSITION:
+   402	        position = info.nTrackPos; // 메시지에 실려 오는 위치는 16비트라서 큰 그림에서 잘린다.
+   403	        break;
+   404	    default:
+   405	        return;
+   406	    }
+   407	    ScrollTo(bar == SB_HORZ ? CPoint(position, m_scroll.y) : CPoint(m_scroll.x, position));
+   408	}
+   409	
+   410	void CCanvasView::OnHScroll(UINT code, UINT /*position*/, CScrollBar* /*bar*/)
+   411	{
+   412	    HandleScroll(SB_HORZ, code);
+   413	}
+   414	
+   415	void CCanvasView::OnVScroll(UINT code, UINT /*position*/, CScrollBar* /*bar*/)
+   416	{
+   417	    HandleScroll(SB_VERT, code);
+   418	}
+   419	
+   420	BOOL CCanvasView::OnMouseWheel(UINT flags, short delta, CPoint screenPoint)
+   421	{
+   422	    if (IsDragging())
+   423	    {
+   424	        return TRUE;
+   425	    }
+   426	    if ((flags & MK_CONTROL) != 0)
+   427	    {
+   428	        // 터치패드는 한 칸(120)보다 작은 값을 여러 번 보내므로 모아서 한 단계씩 바꾼다.
+   429	        CPoint anchor = screenPoint;
+   430	        ScreenToClient(&anchor);
+   431	        m_wheelRemainder += delta;
+   432	        while (std::abs(m_wheelRemainder) >= WHEEL_DELTA)
+   433	        {
+   434	            const int direction = m_wheelRemainder > 0 ? 1 : -1;
+   435	            ZoomStep(direction, anchor);
+   436	            m_wheelRemainder -= direction * WHEEL_DELTA;
+   437	        }
+   438	        return TRUE;
+   439	    }
+   440	
+   441	    const int distance = ::MulDiv(delta, Scale(96), WHEEL_DELTA);
+   442	    const bool horizontal = (flags & MK_SHIFT) != 0;
+   443	    ScrollTo(m_scroll - (horizontal ? CPoint(distance, 0) : CPoint(0, distance)));
+   444	    return TRUE;
+   445	}
+   446	
+   447	void CCanvasView::OnMouseHWheel(UINT /*flags*/, short delta, CPoint /*screenPoint*/)
+   448	{
+   449	    if (!IsDragging())
+   450	    {
+   451	        ScrollTo(m_scroll + CPoint(::MulDiv(delta, Scale(96), WHEEL_DELTA), 0));
+   452	    }
+   453	}
+   454	
+   455	void CCanvasView::SetZoom(double zoom, CPoint anchor)
+   456	{
+   457	    const int margin = Scale(kMargin);
+   458	    const double imageX = (anchor.x + m_scroll.x - margin) / m_zoom;
+   459	    const double imageY = (anchor.y + m_scroll.y - margin) / m_zoom;
+   460	
+   461	    m_zoom = zoom;
+   462	    m_scroll.x = std::lround(imageX * zoom) + margin - anchor.x;
+   463	    m_scroll.y = std::lround(imageY * zoom) + margin - anchor.y;
+   464	    UpdateScrollBars();
+   465	    Invalidate(FALSE);
+   466	    m_tool->OnViewChanged();
+   467	    m_listener.OnCanvasViewChanged();
+   468	}
+   469	
+   470	void CCanvasView::ZoomStep(int direction, CPoint anchor)
+   471	{
+   472	    if (direction > 0)
+   473	    {
+   474	        const auto next = std::upper_bound(std::begin(kZoomLevels), std::end(kZoomLevels), m_zoom);
+   475	        if (next != std::end(kZoomLevels))
+   476	        {
+   477	            SetZoom(*next, anchor);
+   478	        }
+   479	    }
+   480	    else
+   481	    {
+   482	        const auto current = std::lower_bound(std::begin(kZoomLevels), std::end(kZoomLevels), m_zoom);
+   483	        if (current != std::begin(kZoomLevels))
+   484	        {
+   485	            SetZoom(*std::prev(current), anchor);
+   486	        }
+   487	    }
+   488	}
+   489	
+   490	void CCanvasView::ZoomStep(int direction)
+   491	{
+   492	    CRect client;
+   493	    GetClientRect(&client);
+   494	    ZoomStep(direction, client.CenterPoint());
+   495	}
+   496	
+   497	void CCanvasView::ZoomToFit()
+   498	{
+   499	    CRect client;
+   500	    GetClientRect(&client);
+   501	    const int extra = 2 * Scale(kMargin) + Scale(kHandleSize);
+   502	    const double fit = std::min(static_cast<double>(client.Width() - extra) / m_document.Size().cx,
+   503	        static_cast<double>(client.Height() - extra) / m_document.Size().cy);
+   504	
+   505	    // 픽셀이 고르게 보이도록 정해진 배율 가운데 창에 들어가는 가장 큰 것을 고른다.
+   506	    double zoom = kZoomLevels[0];
+   507	    for (const double level : kZoomLevels)
+   508	    {
+   509	        if (level <= fit)
+   510	        {
+   511	            zoom = level;
+   512	        }
+   513	    }
+   514	    m_scroll = CPoint(0, 0);
+   515	    SetZoom(zoom, CPoint(0, 0));
+   516	}
+   517	
+   518	void CCanvasView::ShowGrid(bool show)
+   519	{
+   520	    m_showGrid = show;
+   521	    Invalidate(FALSE);
+   522	}
+   523	
+   524	void CCanvasView::OnSize(UINT type, int width, int height)
+   525	{
+   526	    CWnd::OnSize(type, width, height);
+   527	    UpdateScrollBars();
+   528	    Invalidate(FALSE);
+   529	    m_tool->OnViewChanged();
+   530	}
+   531	
+   532	// ---------------------------------------------------------------- 갱신
+   533	
+   534	void CCanvasView::InvalidateImage(const CRect& imageRect)
+   535	{
+   536	    if (m_zoom < 1.0)
+   537	    {
+   538	        // 축소해서 볼 때는 여러 픽셀을 섞어 그리므로, 일부만 다시 그리면 경계가 어긋나 보인다.
+   539	        Invalidate(FALSE);
+   540	        return;
+   541	    }
+   542	    CRect changed = ImageToClient(imageRect);
+   543	    changed.InflateRect(1, 1);
+   544	    InvalidateRect(&changed, FALSE);
+   545	}
+   546	
+   547	void CCanvasView::NotifyChanged()
+   548	{
+   549	    UpdateScrollBars();
+   550	    Invalidate(FALSE);
+   551	    m_listener.OnCanvasChanged();
+   552	}
+   553	
+   554	void CCanvasView::SetInspection(const core::InspectionResult* result, bool showBinary)
+   555	{
+   556	    m_inspection = result;
+   557	    m_highlighted = -1;
+   558	    m_binaryImage = DibImage();
+   559	    if (result != nullptr && showBinary && !result->roi.IsEmpty())
+   560	    {
+   561	        m_binaryImage = DibImage(result->mask.width, result->mask.height, RGB(0, 0, 0));
+   562	        core::Pixel* pixels = m_binaryImage.View().pixels;
+   563	        std::transform(result->mask.pixels.begin(), result->mask.pixels.end(), pixels,
+   564	            [](std::uint8_t value) { return value != 0 ? core::kRgbMask : core::Pixel{ 0 }; });
+   565	    }
+   566	    Invalidate(FALSE);
+   567	}
+   568	
+   569	void CCanvasView::HighlightDefect(int index)
+   570	{
+   571	    m_highlighted = index;
+   572	    if (m_inspection != nullptr && index >= 0 && index < static_cast<int>(m_inspection->defects.size()))
+   573	    {
+   574	        // 화면 밖에 있는 결함이면 가운데로 오도록 스크롤한다.
+   575	        CRect client;
+   576	        GetClientRect(&client);
+   577	        const CRect box = ImageToClient(ToCRect(m_inspection->defects[index].box));
+   578	        CRect overlap;
+   579	        overlap.IntersectRect(box, client);
+   580	        if (overlap != box)
+   581	        {
+   582	            ScrollTo(m_scroll + (box.CenterPoint() - client.CenterPoint()));
+   583	        }
+   584	    }
+   585	    Invalidate(FALSE);
+   586	}
+   587	
+   588	// ---------------------------------------------------------------- 캔버스 크기 조절점
+   589	
+   590	CRect CCanvasView::HandleRect(Handle handle) const
+   591	{
+   592	    const CRect image = ImageToClient(m_document.Image().Bounds());
+   593	    const int size = Scale(kHandleSize);
+   594	    CPoint position = image.BottomRight();
+   595	    if (handle == Handle::Right)
+   596	    {
+   597	        position.y = image.CenterPoint().y - size / 2;
+   598	    }
+   599	    else if (handle == Handle::Bottom)
+   600	    {
+   601	        position.x = image.CenterPoint().x - size / 2;
+   602	    }
+   603	    return CRect(position, CSize(size, size));
+   604	}
+   605	
+   606	CCanvasView::Handle CCanvasView::HandleAt(CPoint point) const
+   607	{
+   608	    for (const Handle handle : { Handle::Corner, Handle::Right, Handle::Bottom })
+   609	    {
+   610	        CRect area = HandleRect(handle);
+   611	        area.InflateRect(0, 0, Scale(3), Scale(3)); // 작은 점을 쉽게 잡도록 바깥쪽으로 조금 넓힌다.
+   612	        if (area.PtInRect(point))
+   613	        {
+   614	            return handle;
+   615	        }
+   616	    }
+   617	    return Handle::None;
+   618	}
+   619	
+   620	// ---------------------------------------------------------------- 그리기
+   621	
+   622	BOOL CCanvasView::OnEraseBkgnd(CDC* /*dc*/)
+   623	{
+   624	    return TRUE; // OnPaint가 빈틈없이 그리므로 배경을 따로 지우지 않는다.
+   625	}
+   626	
+   627	void CCanvasView::OnPaint()
+   628	{
+   629	    CPaintDC screen(this);
+   630	    CRect client;
+   631	    GetClientRect(&client);
+   632	    CRect dirty;
+   633	    if (!dirty.IntersectRect(&screen.m_ps.rcPaint, &client))
+   634	    {
+   635	        return;
+   636	    }
+   637	
+   638	    if (m_backBufferSize != client.Size())
+   639	    {
+   640	        m_backBuffer.DeleteObject();
+   641	        m_backBuffer.CreateCompatibleBitmap(&screen, client.Width(), client.Height());
+   642	        m_backBufferSize = client.Size();
+   643	    }
+   644	
+   645	    CDC buffer;
+   646	    buffer.CreateCompatibleDC(&screen);
+   647	    CBitmap* oldBitmap = buffer.SelectObject(&m_backBuffer);
+   648	    buffer.IntersectClipRect(&dirty);
+   649	    DrawCanvas(buffer, dirty);
+   650	    screen.BitBlt(dirty.left, dirty.top, dirty.Width(), dirty.Height(), &buffer, dirty.left, dirty.top, SRCCOPY);
+   651	    buffer.SelectObject(oldBitmap);
+   652	}
+   653	
+   654	void CCanvasView::DrawCanvas(CDC& dc, const CRect& dirty) const
+   655	{
+   656	    dc.FillSolidRect(&dirty, kWorkspaceColor);
+   657	
+   658	    // 다시 그릴 화면 영역에 해당하는 그림 부분만 확대해서 옮긴다.
+   659	    CRect visible = m_document.Image().Bounds();
+   660	    if (m_zoom >= 1.0)
+   661	    {
+   662	        visible = CRect(ClientToImage(dirty.TopLeft()), ClientToImage(dirty.BottomRight()) + CPoint(1, 1));
+   663	    }
+   664	
+   665	    const int saved = dc.SaveDC();
+   666	    dc.IntersectClipRect(ImageToClient(m_document.Image().Bounds())); // 떠 있는 이미지도 캔버스 안에서만 보인다.
+   667	    DrawPixels(dc, m_document.Image(), CPoint(0, 0), visible);
+   668	    if (m_document.IsFloating())
+   669	    {
+   670	        DrawPixels(dc, m_document.FloatingImage(), m_document.Selection().TopLeft(), visible);
+   671	    }
+   672	    if (!m_binaryImage.IsEmpty())
+   673	    {
+   674	        DrawPixels(dc, m_binaryImage, CPoint(m_inspection->roi.x, m_inspection->roi.y), visible);
+   675	    }
+   676	    if (m_showGrid && m_zoom >= kMinZoomForGrid)
+   677	    {
+   678	        DrawGrid(dc, visible);
+   679	    }
+   680	    dc.RestoreDC(saved);
+   681	
+   682	    DrawDefects(dc, dirty);
+   683	    if (m_document.HasSelection())
+   684	    {
+   685	        DrawDashedFrame(dc, ImageToClient(m_document.Selection()));
+   686	    }
+   687	    m_tool->DrawOverlay(dc);
+   688	    DrawHandles(dc);
+   689	}
+   690	
+   691	void CCanvasView::DrawPixels(CDC& dc, const DibImage& image, CPoint position, const CRect& visible) const
+   692	{
+   693	    CRect part;
+   694	    if (!part.IntersectRect(CRect(position, image.Size()), visible))
+   695	    {
+   696	        return;
+   697	    }
+   698	    const CRect target = ImageToClient(part);
+   699	    DibDC source(image);
+   700	    dc.SetStretchBltMode(m_zoom < 1.0 ? HALFTONE : COLORONCOLOR);
+   701	    dc.SetBrushOrg(0, 0);
+   702	    dc.StretchBlt(target.left, target.top, target.Width(), target.Height(), &source, part.left - position.x,
+   703	        part.top - position.y, part.Width(), part.Height(), SRCCOPY);
+   704	}
+   705	
+   706	void CCanvasView::DrawGrid(CDC& dc, const CRect& visible) const
+   707	{
+   708	    CPen pen(PS_SOLID, 1, RGB(160, 160, 160));
+   709	    CPen* oldPen = dc.SelectObject(&pen);
+   710	    const CRect area = ImageToClient(visible);
+   711	    for (int x = visible.left; x <= visible.right; ++x)
+   712	    {
+   713	        const int clientX = ImageToClient(CPoint(x, 0)).x;
+   714	        dc.MoveTo(clientX, area.top);
+   715	        dc.LineTo(clientX, area.bottom);
+   716	    }
+   717	    for (int y = visible.top; y <= visible.bottom; ++y)
+   718	    {
+   719	        const int clientY = ImageToClient(CPoint(0, y)).y;
+   720	        dc.MoveTo(area.left, clientY);
+   721	        dc.LineTo(area.right, clientY);
+   722	    }
+   723	    dc.SelectObject(oldPen);
+   724	}
+   725	
+   726	void CCanvasView::DrawDashedFrame(CDC& dc, const CRect& rc) const
+   727	{
+   728	    // 어떤 그림 위에서도 보이도록 흰 선 위에 검은 점선을 겹친다.
+   729	    Gdiplus::Graphics graphics(dc.GetSafeHdc());
+   730	    const float thickness = static_cast<float>(Scale(1));
+   731	    const Gdiplus::Pen white(Gdiplus::Color(255, 255, 255), thickness);
+   732	    Gdiplus::Pen black(Gdiplus::Color(0, 0, 0), thickness);
+   733	    black.SetDashStyle(Gdiplus::DashStyleDash);
+   734	
+   735	    const Gdiplus::Rect frame(rc.left, rc.top, std::max(0, rc.Width() - 1), std::max(0, rc.Height() - 1));
+   736	    graphics.DrawRectangle(&white, frame);
+   737	    graphics.DrawRectangle(&black, frame);
+   738	}
+   739	
+   740	void CCanvasView::DrawDefects(CDC& dc, const CRect& dirty) const
+   741	{
+   742	    if (m_inspection == nullptr)
+   743	    {
+   744	        return;
+   745	    }
+   746	
+   747	    CFont font;
+   748	    font.CreateFont(-Scale(12), 0, 0, 0, FW_BOLD, FALSE, FALSE, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+   749	        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+   750	    CPen normalPen(PS_INSIDEFRAME, Scale(1), kDefectColor);
+   751	    CPen highlightPen(PS_INSIDEFRAME, Scale(2), kHighlightColor);
+   752	
+   753	    const int saved = dc.SaveDC();
+   754	    dc.SelectObject(&font);
+   755	    dc.SelectStockObject(NULL_BRUSH);
+   756	    dc.SetTextColor(RGB(255, 255, 255));
+   757	
+   758	    for (int i = 0; i < static_cast<int>(m_inspection->defects.size()); ++i)
+   759	    {
+   760	        const core::Blob& defect = m_inspection->defects[i];
+   761	        const bool highlighted = i == m_highlighted;
+   762	
+   763	        // 결함 픽셀을 가리지 않도록 상자를 바깥쪽에 그린다.
+   764	        CRect box = ImageToClient(ToCRect(defect.box));
+   765	        box.InflateRect(Scale(3), Scale(3));
+   766	        CRect withLabel = box;
+   767	        withLabel.InflateRect(Scale(50), Scale(20));
+   768	        CRect overlap;
+   769	        if (!overlap.IntersectRect(&withLabel, &dirty))
+   770	        {
+   771	            continue; // 결함이 아주 많아도 다시 그릴 곳에 있는 것만 그린다.
+   772	        }
+   773	
+   774	        dc.SelectObject(highlighted ? &highlightPen : &normalPen);
+   775	        dc.Rectangle(&box);
+   776	
+   777	        // 무게 중심은 픽셀 가운데를 기준으로 한 값이므로 0.5를 더해 화면 위치로 바꾼다.
+   778	        const CPoint origin = ImageToClient(CPoint(0, 0));
+   779	        const CPoint center(origin.x + static_cast<int>((defect.centerX + 0.5) * m_zoom),
+   780	            origin.y + static_cast<int>((defect.centerY + 0.5) * m_zoom));
+   781	        const int arm = Scale(4);
+   782	        dc.MoveTo(center.x - arm, center.y);
+   783	        dc.LineTo(center.x + arm + 1, center.y);
+   784	        dc.MoveTo(center.x, center.y - arm);
+   785	        dc.LineTo(center.x, center.y + arm + 1);
+   786	
+   787	        CString number;
+   788	        number.Format(L"%d", i + 1);
+   789	        const CSize text = dc.GetTextExtent(number);
+   790	        CRect label(CPoint(box.left, box.top - text.cy), CSize(text.cx + Scale(6), text.cy));
+   791	        if (label.top < 0)
+   792	        {
+   793	            label.MoveToY(box.bottom); // 위쪽에 자리가 없으면 상자 아래에 붙인다.
+   794	        }
+   795	        dc.FillSolidRect(&label, highlighted ? kHighlightColor : kDefectColor);
+   796	        dc.DrawText(number, &label, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+   797	    }
+   798	    dc.RestoreDC(saved);
+   799	}
+   800	
+   801	void CCanvasView::DrawHandles(CDC& dc) const
+   802	{
+   803	    CPen pen(PS_SOLID, 1, RGB(90, 90, 90));
+   804	    CBrush brush(RGB(255, 255, 255));
+   805	    CPen* oldPen = dc.SelectObject(&pen);
+   806	    CBrush* oldBrush = dc.SelectObject(&brush);
+   807	    for (const Handle handle : { Handle::Right, Handle::Bottom, Handle::Corner })
+   808	    {
+   809	        dc.Rectangle(HandleRect(handle));
+   810	    }
+   811	    dc.SelectObject(oldBrush);
+   812	    dc.SelectObject(oldPen);
+   813	
+   814	    if (m_drag == Drag::Resize)
+   815	    {
+   816	        DrawDashedFrame(dc, ImageToClient(CRect(CPoint(0, 0), m_newSize)));
+   817	    }
+   818	}

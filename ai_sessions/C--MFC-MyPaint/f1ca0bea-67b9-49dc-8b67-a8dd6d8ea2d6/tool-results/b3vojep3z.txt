@@ -1,0 +1,985 @@
+=== InspectionPanel.h
+     1	﻿#pragma once
+     2	
+     3	#include "HistogramView.h"
+     4	#include "Resource.h"
+     5	#include "core/Inspector.h"
+     6	
+     7	#include <functional>
+     8	
+     9	// 비전 검사 조건을 입력받고 결과를 보여 주는 패널. 검사 계산은 하지 않는다.
+    10	class CInspectionPanel : public CDialog
+    11	{
+    12	public:
+    13	    std::function<void()> onParamsChanged;     // 검사 조건이 바뀜: 다시 검사해야 한다
+    14	    std::function<void()> onShowBinaryChanged; // 이진화 영상 보기를 켜거나 끔
+    15	    std::function<void(int index)> onDefectSelected;
+    16	    std::function<void()> onExportRequested;
+    17	
+    18	    BOOL Create(CWnd* parent);
+    19	    int PreferredWidth() const { return m_width; }
+    20	
+    21	    core::InspectionParams Params() const;
+    22	    bool IsBinaryShown() const;
+    23	    void ToggleBinary();
+    24	    void ShowResult(const core::InspectionResult& result); // result는 다음 호출 때까지 살아 있어야 한다
+    25	
+    26	protected:
+    27	    void DoDataExchange(CDataExchange* pDX) override;
+    28	    BOOL OnInitDialog() override;
+    29	    void OnOK() override {}     // Enter와 Esc로 패널이 닫히지 않게 한다
+    30	    void OnCancel() override {}
+    31	
+    32	    afx_msg void OnSize(UINT type, int width, int height);
+    33	    afx_msg void OnHScroll(UINT code, UINT position, CScrollBar* bar);
+    34	    afx_msg HBRUSH OnCtlColor(CDC* dc, CWnd* control, UINT type);
+    35	    afx_msg void OnParamsChanged();
+    36	    afx_msg void OnBinaryClicked();
+    37	    afx_msg void OnExportClicked();
+    38	    afx_msg void OnGetDefectText(NMHDR* header, LRESULT* result);
+    39	    afx_msg void OnDefectListChanged(NMHDR* header, LRESULT* result);
+    40	    afx_msg LRESULT OnDpiChanged(WPARAM wParam, LPARAM lParam);
+    41	    DECLARE_MESSAGE_MAP()
+    42	
+    43	private:
+    44	    void Layout();
+    45	    void UpdateFonts();
+    46	    void SetListColumns();
+    47	
+    48	    CHistogramView m_histogram;
+    49	    CSliderCtrl m_threshold;
+    50	    CListCtrl m_list;
+    51	    CFont m_verdictFont;
+    52	    const core::InspectionResult* m_result = nullptr;
+    53	    CBrush m_okBrush{ RGB(16, 137, 62) };
+    54	    CBrush m_ngBrush{ RGB(209, 17, 35) };
+    55	
+    56	    int m_width = 0;       // 리소스에 정한 너비를 현재 DPI의 픽셀로 바꾼 값
+    57	    bool m_updating = true; // 코드가 컨트롤을 바꾸는 동안 알림을 무시한다
+    58	};
+=== InspectionPanel.cpp
+     1	﻿#include "pch.h"
+     2	#include "InspectionPanel.h"
+     3	
+     4	#ifdef _DEBUG
+     5	#define new DEBUG_NEW
+     6	#endif
+     7	
+     8	namespace
+     9	{
+    10	
+    11	enum Column
+    12	{
+    13	    kNumberColumn,
+    14	    kCenterColumn,
+    15	    kSizeColumn,
+    16	    kAreaColumn,
+    17	};
+    18	
+    19	} // namespace
+    20	
+    21	BEGIN_MESSAGE_MAP(CInspectionPanel, CDialog)
+    22	    ON_WM_SIZE()
+    23	    ON_WM_HSCROLL()
+    24	    ON_WM_CTLCOLOR()
+    25	    ON_BN_CLICKED(IDC_POLARITY_DARK, &CInspectionPanel::OnParamsChanged)
+    26	    ON_BN_CLICKED(IDC_POLARITY_BRIGHT, &CInspectionPanel::OnParamsChanged)
+    27	    ON_BN_CLICKED(IDC_AUTO_THRESHOLD, &CInspectionPanel::OnParamsChanged)
+    28	    ON_EN_CHANGE(IDC_MIN_CONTRAST, &CInspectionPanel::OnParamsChanged)
+    29	    ON_EN_CHANGE(IDC_MIN_AREA, &CInspectionPanel::OnParamsChanged)
+    30	    ON_EN_CHANGE(IDC_MAX_AREA, &CInspectionPanel::OnParamsChanged)
+    31	    ON_EN_CHANGE(IDC_ALLOWED_COUNT, &CInspectionPanel::OnParamsChanged)
+    32	    ON_EN_CHANGE(IDC_ALLOWED_AREA, &CInspectionPanel::OnParamsChanged)
+    33	    ON_BN_CLICKED(IDC_SHOW_BINARY, &CInspectionPanel::OnBinaryClicked)
+    34	    ON_BN_CLICKED(IDC_EXPORT_CSV, &CInspectionPanel::OnExportClicked)
+    35	    ON_NOTIFY(LVN_GETDISPINFO, IDC_DEFECT_LIST, &CInspectionPanel::OnGetDefectText)
+    36	    ON_NOTIFY(LVN_ITEMCHANGED, IDC_DEFECT_LIST, &CInspectionPanel::OnDefectListChanged)
+    37	    ON_MESSAGE(WM_DPICHANGED_AFTERPARENT, &CInspectionPanel::OnDpiChanged)
+    38	END_MESSAGE_MAP()
+    39	
+    40	BOOL CInspectionPanel::Create(CWnd* parent)
+    41	{
+    42	    return CDialog::Create(IDD_INSPECTION, parent);
+    43	}
+    44	
+    45	void CInspectionPanel::DoDataExchange(CDataExchange* pDX)
+    46	{
+    47	    CDialog::DoDataExchange(pDX);
+    48	    DDX_Control(pDX, IDC_HISTOGRAM, m_histogram);
+    49	    DDX_Control(pDX, IDC_THRESHOLD, m_threshold);
+    50	    DDX_Control(pDX, IDC_DEFECT_LIST, m_list);
+    51	}
+    52	
+    53	BOOL CInspectionPanel::OnInitDialog()
+    54	{
+    55	    CDialog::OnInitDialog();
+    56	
+    57	    CRect window;
+    58	    GetWindowRect(&window);
+    59	    m_width = window.Width();
+    60	
+    61	    const core::InspectionParams defaults;
+    62	    CheckRadioButton(IDC_POLARITY_DARK, IDC_POLARITY_BRIGHT, IDC_POLARITY_DARK);
+    63	    CheckDlgButton(IDC_AUTO_THRESHOLD, defaults.autoThreshold ? BST_CHECKED : BST_UNCHECKED);
+    64	    m_threshold.SetRange(0, 255);
+    65	    m_threshold.SetPos(defaults.threshold);
+    66	    SetDlgItemInt(IDC_MIN_CONTRAST, defaults.minContrast);
+    67	    SetDlgItemInt(IDC_MIN_AREA, defaults.minArea);
+    68	    SetDlgItemInt(IDC_MAX_AREA, defaults.maxArea);
+    69	    SetDlgItemInt(IDC_ALLOWED_COUNT, defaults.allowedCount);
+    70	    SetDlgItemInt(IDC_ALLOWED_AREA, defaults.allowedArea);
+    71	    static_cast<CEdit*>(GetDlgItem(IDC_MIN_CONTRAST))->SetLimitText(3);
+    72	    for (const int id : { IDC_MIN_AREA, IDC_MAX_AREA, IDC_ALLOWED_COUNT, IDC_ALLOWED_AREA })
+    73	    {
+    74	        static_cast<CEdit*>(GetDlgItem(id))->SetLimitText(8);
+    75	    }
+    76	
+    77	    m_list.SetExtendedStyle(LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
+    78	    m_list.InsertColumn(kNumberColumn, L"번호", LVCFMT_LEFT);
+    79	    m_list.InsertColumn(kCenterColumn, L"중심 (x, y)", LVCFMT_RIGHT);
+    80	    m_list.InsertColumn(kSizeColumn, L"크기", LVCFMT_RIGHT);
+    81	    m_list.InsertColumn(kAreaColumn, L"면적", LVCFMT_RIGHT);
+    82	
+    83	    UpdateFonts();
+    84	    Layout();
+    85	    m_updating = false;
+    86	    return TRUE;
+    87	}
+    88	
+    89	core::InspectionParams CInspectionPanel::Params() const
+    90	{
+    91	    const auto number = [this](int id) { return static_cast<int>(GetDlgItemInt(id, nullptr, FALSE)); };
+    92	
+    93	    core::InspectionParams params;
+    94	    params.polarity = IsDlgButtonChecked(IDC_POLARITY_BRIGHT) != 0 ? core::DefectPolarity::Bright
+    95	                                                                   : core::DefectPolarity::Dark;
+    96	    params.autoThreshold = IsDlgButtonChecked(IDC_AUTO_THRESHOLD) != 0;
+    97	    params.minContrast = number(IDC_MIN_CONTRAST);
+    98	    params.threshold = m_threshold.GetPos();
+    99	    params.minArea = number(IDC_MIN_AREA);
+   100	    params.maxArea = number(IDC_MAX_AREA);
+   101	    params.allowedCount = number(IDC_ALLOWED_COUNT);
+   102	    params.allowedArea = number(IDC_ALLOWED_AREA);
+   103	    return params;
+   104	}
+   105	
+   106	bool CInspectionPanel::IsBinaryShown() const
+   107	{
+   108	    return IsDlgButtonChecked(IDC_SHOW_BINARY) != 0;
+   109	}
+   110	
+   111	void CInspectionPanel::ToggleBinary()
+   112	{
+   113	    CheckDlgButton(IDC_SHOW_BINARY, IsBinaryShown() ? BST_UNCHECKED : BST_CHECKED);
+   114	    OnBinaryClicked();
+   115	}
+   116	
+   117	void CInspectionPanel::ShowResult(const core::InspectionResult& result)
+   118	{
+   119	    m_updating = true;
+   120	    m_result = &result;
+   121	
+   122	    m_histogram.SetData(result, Params().polarity);
+   123	    CString threshold(L"-");
+   124	    if (result.hasContrast)
+   125	    {
+   126	        m_threshold.SetPos(result.threshold); // Otsu가 고른 값을 슬라이더에도 보여 준다.
+   127	        threshold.Format(L"%d", result.threshold);
+   128	    }
+   129	    SetDlgItemText(IDC_THRESHOLD_VALUE, threshold);
+   130	    GetDlgItem(IDC_MIN_CONTRAST)->EnableWindow(IsDlgButtonChecked(IDC_AUTO_THRESHOLD) != 0);
+   131	
+   132	    SetDlgItemText(IDC_VERDICT, result.isOk ? L"OK" : L"NG");
+   133	    GetDlgItem(IDC_VERDICT)->Invalidate();
+   134	
+   135	    CString summary;
+   136	    if (!result.hasContrast)
+   137	    {
+   138	        summary = L"배경과 밝기가 뚜렷이 다른 부분이 없습니다.";
+   139	    }
+   140	    else
+   141	    {
+   142	        summary.Format(L"결함 %d개, 면적 합계 %lld px\n(면적 필터로 제외 %d개)", static_cast<int>(result.defects.size()),
+   143	            result.totalArea, result.candidateCount - static_cast<int>(result.defects.size()));
+   144	    }
+   145	    SetDlgItemText(IDC_SUMMARY, summary);
+   146	
+   147	    CString area;
+   148	    area.Format(L"검사 영역: (%d, %d) %d × %d", result.roi.x, result.roi.y, result.roi.width, result.roi.height);
+   149	    SetDlgItemText(IDC_ROI, area);
+   150	
+   151	    m_list.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+   152	    m_list.SetItemCountEx(static_cast<int>(result.defects.size()), 0);
+   153	    m_updating = false;
+   154	}
+   155	
+   156	// 목록은 화면에 보이는 줄의 글만 물어보는 가상 목록이다. 결함이 수만 개여도 느려지지 않는다.
+   157	void CInspectionPanel::OnGetDefectText(NMHDR* header, LRESULT* result)
+   158	{
+   159	    *result = 0;
+   160	    LVITEM& item = reinterpret_cast<NMLVDISPINFO*>(header)->item;
+   161	    if ((item.mask & LVIF_TEXT) == 0 || m_result == nullptr
+   162	        || item.iItem >= static_cast<int>(m_result->defects.size()))
+   163	    {
+   164	        return;
+   165	    }
+   166	
+   167	    const core::Blob& defect = m_result->defects[item.iItem];
+   168	    CString text;
+   169	    switch (item.iSubItem)
+   170	    {
+   171	    case kNumberColumn:
+   172	        text.Format(L"%d", item.iItem + 1);
+   173	        break;
+   174	    case kCenterColumn:
+   175	        text.Format(L"%.1f, %.1f", defect.centerX, defect.centerY);
+   176	        break;
+   177	    case kSizeColumn:
+   178	        text.Format(L"%d × %d", defect.box.width, defect.box.height);
+   179	        break;
+   180	    case kAreaColumn:
+   181	        text.Format(L"%d", defect.area);
+   182	        break;
+   183	    default:
+   184	        break;
+   185	    }
+   186	    wcsncpy_s(item.pszText, item.cchTextMax, text, _TRUNCATE);
+   187	}
+   188	
+   189	// ---------------------------------------------------------------- 알림 처리
+   190	
+   191	void CInspectionPanel::OnParamsChanged()
+   192	{
+   193	    if (!m_updating && onParamsChanged)
+   194	    {
+   195	        onParamsChanged();
+   196	    }
+   197	}
+   198	
+   199	void CInspectionPanel::OnHScroll(UINT code, UINT position, CScrollBar* bar)
+   200	{
+   201	    // 슬라이더를 직접 움직이면 수동 임계값으로 바꾼다.
+   202	    if (bar != nullptr && bar->GetSafeHwnd() == m_threshold.GetSafeHwnd() && code != TB_ENDTRACK)
+   203	    {
+   204	        CheckDlgButton(IDC_AUTO_THRESHOLD, BST_UNCHECKED);
+   205	        OnParamsChanged();
+   206	    }
+   207	    CDialog::OnHScroll(code, position, bar);
+   208	}
+   209	
+   210	void CInspectionPanel::OnBinaryClicked()
+   211	{
+   212	    if (onShowBinaryChanged)
+   213	    {
+   214	        onShowBinaryChanged();
+   215	    }
+   216	}
+   217	
+   218	void CInspectionPanel::OnExportClicked()
+   219	{
+   220	    if (onExportRequested)
+   221	    {
+   222	        onExportRequested();
+   223	    }
+   224	}
+   225	
+   226	void CInspectionPanel::OnDefectListChanged(NMHDR* header, LRESULT* result)
+   227	{
+   228	    const auto* change = reinterpret_cast<const NMLISTVIEW*>(header);
+   229	    const bool selectionChanged = ((change->uNewState ^ change->uOldState) & LVIS_SELECTED) != 0;
+   230	    if (!m_updating && selectionChanged && onDefectSelected)
+   231	    {
+   232	        onDefectSelected(m_list.GetNextItem(-1, LVNI_SELECTED));
+   233	    }
+   234	    *result = 0;
+   235	}
+   236	
+   237	HBRUSH CInspectionPanel::OnCtlColor(CDC* dc, CWnd* control, UINT type)
+   238	{
+   239	    if (control->GetDlgCtrlID() == IDC_VERDICT)
+   240	    {
+   241	        dc->SetTextColor(RGB(255, 255, 255));
+   242	        dc->SetBkMode(TRANSPARENT);
+   243	        return m_result == nullptr || m_result->isOk ? m_okBrush : m_ngBrush;
+   244	    }
+   245	    return CDialog::OnCtlColor(dc, control, type);
+   246	}
+   247	
+   248	// ---------------------------------------------------------------- 배치
+   249	
+   250	void CInspectionPanel::OnSize(UINT type, int width, int height)
+   251	{
+   252	    CDialog::OnSize(type, width, height);
+   253	    Layout();
+   254	}
+   255	
+   256	void CInspectionPanel::Layout()
+   257	{
+   258	    if (m_list.GetSafeHwnd() == nullptr)
+   259	    {
+   260	        return;
+   261	    }
+   262	    // 창 높이가 바뀌면 목록만 늘이거나 줄이고, 내보내기 단추는 맨 아래에 붙인다.
+   263	    CRect client;
+   264	    GetClientRect(&client);
+   265	    CRect button;
+   266	    GetDlgItem(IDC_EXPORT_CSV)->GetWindowRect(&button);
+   267	    ScreenToClient(&button);
+   268	    CRect list;
+   269	    m_list.GetWindowRect(&list);
+   270	    ScreenToClient(&list);
+   271	
+   272	    const int margin = list.left;
+   273	    button.MoveToY(std::max<int>(list.top, client.bottom - margin - button.Height()));
+   274	    list.bottom = std::max<int>(list.top, button.top - margin);
+   275	    m_list.MoveWindow(&list);
+   276	    GetDlgItem(IDC_EXPORT_CSV)->MoveWindow(&button);
+   277	    SetListColumns();
+   278	}
+   279	
+   280	void CInspectionPanel::SetListColumns()
+   281	{
+   282	    CRect client;
+   283	    m_list.GetClientRect(&client);
+   284	    const int width = client.Width() - ::GetSystemMetricsForDpi(SM_CXVSCROLL, ::GetDpiForWindow(m_hWnd));
+   285	    m_list.SetColumnWidth(kNumberColumn, width * 14 / 100);
+   286	    m_list.SetColumnWidth(kCenterColumn, width * 40 / 100);
+   287	    m_list.SetColumnWidth(kSizeColumn, width * 27 / 100);
+   288	    m_list.SetColumnWidth(kAreaColumn, width * 19 / 100);
+   289	}
+   290	
+   291	void CInspectionPanel::UpdateFonts()
+   292	{
+   293	    LOGFONT description{};
+   294	    GetFont()->GetLogFont(&description);
+   295	    description.lfHeight = description.lfHeight * 2;
+   296	    description.lfWeight = FW_BOLD;
+   297	    m_verdictFont.DeleteObject();
+   298	    m_verdictFont.CreateFontIndirect(&description);
+   299	    GetDlgItem(IDC_VERDICT)->SetFont(&m_verdictFont);
+   300	}
+   301	
+   302	LRESULT CInspectionPanel::OnDpiChanged(WPARAM /*wParam*/, LPARAM /*lParam*/)
+   303	{
+   304	    const LRESULT result = Default(); // 컨트롤의 크기와 글꼴은 대화 상자 관리자가 바꾼다.
+   305	    CRect window;
+   306	    GetWindowRect(&window);
+   307	    m_width = window.Width();
+   308	    UpdateFonts();
+   309	    Layout();
+   310	    return result;
+   311	}
+=== HistogramView.h
+     1	﻿#pragma once
+     2	
+     3	#include "core/Inspector.h"
+     4	
+     5	// 검사 영역의 밝기 분포와 임계값을 그려 주는 컨트롤.
+     6	// 대화 상자 리소스의 정적 컨트롤 자리에 서브클래싱해서 쓴다.
+     7	class CHistogramView : public CStatic
+     8	{
+     9	public:
+    10	    void SetData(const core::InspectionResult& result, core::DefectPolarity polarity);
+    11	
+    12	protected:
+    13	    afx_msg void OnPaint();
+    14	    afx_msg BOOL OnEraseBkgnd(CDC* dc);
+    15	    DECLARE_MESSAGE_MAP()
+    16	
+    17	private:
+    18	    core::Histogram m_histogram{};
+    19	    int m_threshold = -1; // 음수면 임계값 선을 그리지 않는다
+    20	    core::DefectPolarity m_polarity = core::DefectPolarity::Dark;
+    21	};
+=== HistogramView.cpp
+     1	﻿#include "pch.h"
+     2	#include "HistogramView.h"
+     3	
+     4	#ifdef _DEBUG
+     5	#define new DEBUG_NEW
+     6	#endif
+     7	
+     8	BEGIN_MESSAGE_MAP(CHistogramView, CStatic)
+     9	    ON_WM_PAINT()
+    10	    ON_WM_ERASEBKGND()
+    11	END_MESSAGE_MAP()
+    12	
+    13	void CHistogramView::SetData(const core::InspectionResult& result, core::DefectPolarity polarity)
+    14	{
+    15	    m_histogram = result.histogram;
+    16	    m_threshold = result.hasContrast ? result.threshold : -1;
+    17	    m_polarity = polarity;
+    18	    Invalidate(FALSE);
+    19	}
+    20	
+    21	BOOL CHistogramView::OnEraseBkgnd(CDC* /*dc*/)
+    22	{
+    23	    return TRUE;
+    24	}
+    25	
+    26	void CHistogramView::OnPaint()
+    27	{
+    28	    CPaintDC screen(this);
+    29	    CRect client;
+    30	    GetClientRect(&client);
+    31	
+    32	    CDC dc;
+    33	    dc.CreateCompatibleDC(&screen);
+    34	    CBitmap bitmap;
+    35	    bitmap.CreateCompatibleBitmap(&screen, client.Width(), client.Height());
+    36	    CBitmap* oldBitmap = dc.SelectObject(&bitmap);
+    37	    dc.FillSolidRect(&client, RGB(255, 255, 255));
+    38	
+    39	    // 배경 봉우리가 결함보다 수백 배 높으므로 제곱근으로 눌러 작은 봉우리도 보이게 한다.
+    40	    const int highest = *std::max_element(m_histogram.begin(), m_histogram.end());
+    41	    if (highest > 0)
+    42	    {
+    43	        const double scale = client.Height() * 0.95 / std::sqrt(static_cast<double>(highest));
+    44	        for (int x = 0; x < client.Width(); ++x)
+    45	        {
+    46	            const int first = x * 256 / client.Width();
+    47	            const int last = std::max(first + 1, (x + 1) * 256 / client.Width());
+    48	            const int count = *std::max_element(m_histogram.begin() + first, m_histogram.begin() + last);
+    49	            if (count == 0)
+    50	            {
+    51	                continue;
+    52	            }
+    53	            const bool isDefect =
+    54	                m_threshold >= 0 && (m_polarity == core::DefectPolarity::Dark) == (first <= m_threshold);
+    55	            const int height = std::max(1, static_cast<int>(std::sqrt(static_cast<double>(count)) * scale));
+    56	            dc.FillSolidRect(x, client.Height() - height, 1, height,
+    57	                isDefect ? RGB(230, 0, 35) : RGB(120, 130, 145));
+    58	        }
+    59	    }
+    60	    if (m_threshold >= 0)
+    61	    {
+    62	        const int thickness = std::max(1, static_cast<int>(::GetDpiForWindow(m_hWnd)) / 96);
+    63	        const int x = (2 * m_threshold + 1) * client.Width() / 512;
+    64	        dc.FillSolidRect(x, 0, thickness, client.Height(), RGB(0, 102, 255));
+    65	    }
+    66	
+    67	    CBrush border(RGB(160, 160, 160));
+    68	    dc.FrameRect(&client, &border);
+    69	    screen.BitBlt(0, 0, client.Width(), client.Height(), &dc, 0, 0, SRCCOPY);
+    70	    dc.SelectObject(oldBitmap);
+    71	}
+=== ResizeDlg.h
+     1	﻿#pragma once
+     2	
+     3	#include "Resource.h"
+     4	
+     5	// 그림 크기 조정과 캔버스 크기 변경에 함께 쓰는 대화 상자.
+     6	class CResizeDlg : public CDialog
+     7	{
+     8	public:
+     9	    enum class Mode
+    10	    {
+    11	        ScaleImage,   // 그림을 늘이거나 줄인다
+    12	        ResizeCanvas, // 그림은 그대로 두고 캔버스만 넓히거나 자른다
+    13	    };
+    14	
+    15	    CResizeDlg(CSize currentSize, Mode mode, CWnd* parent);
+    16	
+    17	    CSize NewSize() const { return m_size; }
+    18	    Mode SelectedMode() const { return m_mode; }
+    19	
+    20	protected:
+    21	    BOOL OnInitDialog() override;
+    22	    void OnOK() override;
+    23	
+    24	    afx_msg void OnWidthChanged();
+    25	    afx_msg void OnHeightChanged();
+    26	    afx_msg void OnKeepRatioClicked();
+    27	    DECLARE_MESSAGE_MAP()
+    28	
+    29	private:
+    30	    void FollowRatio(int changedId, int otherId, int changedOriginal, int otherOriginal);
+    31	
+    32	    const CSize m_originalSize;
+    33	    CSize m_size;
+    34	    Mode m_mode;
+    35	    bool m_updating = false; // 코드가 입력 칸을 바꾸는 동안 알림을 무시한다
+    36	};
+=== ResizeDlg.cpp
+     1	﻿#include "pch.h"
+     2	#include "ResizeDlg.h"
+     3	
+     4	#include "DibImage.h"
+     5	
+     6	#ifdef _DEBUG
+     7	#define new DEBUG_NEW
+     8	#endif
+     9	
+    10	BEGIN_MESSAGE_MAP(CResizeDlg, CDialog)
+    11	    ON_EN_CHANGE(IDC_NEW_WIDTH, &CResizeDlg::OnWidthChanged)
+    12	    ON_EN_CHANGE(IDC_NEW_HEIGHT, &CResizeDlg::OnHeightChanged)
+    13	    ON_BN_CLICKED(IDC_KEEP_RATIO, &CResizeDlg::OnKeepRatioClicked)
+    14	END_MESSAGE_MAP()
+    15	
+    16	CResizeDlg::CResizeDlg(CSize currentSize, Mode mode, CWnd* parent)
+    17	    : CDialog(IDD_RESIZE, parent), m_originalSize(currentSize), m_size(currentSize), m_mode(mode)
+    18	{
+    19	}
+    20	
+    21	BOOL CResizeDlg::OnInitDialog()
+    22	{
+    23	    CDialog::OnInitDialog();
+    24	
+    25	    CString current;
+    26	    current.Format(L"현재 크기: %d × %d 픽셀", m_originalSize.cx, m_originalSize.cy);
+    27	    SetDlgItemText(IDC_CURRENT_SIZE, current);
+    28	
+    29	    m_updating = true;
+    30	    SetDlgItemInt(IDC_NEW_WIDTH, m_originalSize.cx, FALSE);
+    31	    SetDlgItemInt(IDC_NEW_HEIGHT, m_originalSize.cy, FALSE);
+    32	    m_updating = false;
+    33	
+    34	    const bool scale = m_mode == Mode::ScaleImage;
+    35	    CheckRadioButton(IDC_MODE_SCALE, IDC_MODE_CANVAS, scale ? IDC_MODE_SCALE : IDC_MODE_CANVAS);
+    36	    CheckDlgButton(IDC_KEEP_RATIO, scale ? BST_CHECKED : BST_UNCHECKED);
+    37	
+    38	    auto* width = static_cast<CEdit*>(GetDlgItem(IDC_NEW_WIDTH));
+    39	    width->SetFocus();
+    40	    width->SetSel(0, -1);
+    41	    return FALSE; // 포커스를 직접 옮겼다.
+    42	}
+    43	
+    44	void CResizeDlg::OnOK()
+    45	{
+    46	    const UINT width = GetDlgItemInt(IDC_NEW_WIDTH, nullptr, FALSE);
+    47	    const UINT height = GetDlgItemInt(IDC_NEW_HEIGHT, nullptr, FALSE);
+    48	    if (!DibImage::IsValidSize(width, height))
+    49	    {
+    50	        CString message;
+    51	        message.Format(L"한 변은 1~%d픽셀, 전체는 %lld만 픽셀 이하로 입력해 주세요.", DibImage::kMaxSide,
+    52	            DibImage::kMaxPixels / 10000);
+    53	        MessageBox(message, L"크기 조정", MB_ICONWARNING);
+    54	        return;
+    55	    }
+    56	    m_size = CSize(static_cast<int>(width), static_cast<int>(height));
+    57	    m_mode = IsDlgButtonChecked(IDC_MODE_SCALE) != 0 ? Mode::ScaleImage : Mode::ResizeCanvas;
+    58	    CDialog::OnOK();
+    59	}
+    60	
+    61	void CResizeDlg::OnWidthChanged()
+    62	{
+    63	    FollowRatio(IDC_NEW_WIDTH, IDC_NEW_HEIGHT, m_originalSize.cx, m_originalSize.cy);
+    64	}
+    65	
+    66	void CResizeDlg::OnHeightChanged()
+    67	{
+    68	    FollowRatio(IDC_NEW_HEIGHT, IDC_NEW_WIDTH, m_originalSize.cy, m_originalSize.cx);
+    69	}
+    70	
+    71	void CResizeDlg::OnKeepRatioClicked()
+    72	{
+    73	    OnWidthChanged();
+    74	}
+    75	
+    76	void CResizeDlg::FollowRatio(int changedId, int otherId, int changedOriginal, int otherOriginal)
+    77	{
+    78	    if (m_updating || IsDlgButtonChecked(IDC_KEEP_RATIO) == 0)
+    79	    {
+    80	        return;
+    81	    }
+    82	    const UINT value = GetDlgItemInt(changedId, nullptr, FALSE);
+    83	    if (value > 0 && value <= static_cast<UINT>(DibImage::kMaxSide))
+    84	    {
+    85	        m_updating = true;
+    86	        const int other = ::MulDiv(static_cast<int>(value), otherOriginal, changedOriginal);
+    87	        SetDlgItemInt(otherId, static_cast<UINT>(std::max(1, other)), FALSE);
+    88	        m_updating = false;
+    89	    }
+    90	}
+=== IconToolBar.cpp
+     1	﻿#include "pch.h"
+     2	#include "IconToolBar.h"
+     3	
+     4	#ifdef _DEBUG
+     5	#define new DEBUG_NEW
+     6	#endif
+     7	
+     8	namespace
+     9	{
+    10	
+    11	constexpr int kIconSize = 20; // 96 DPI 기준
+    12	constexpr int kButtonSize = 32;
+    13	
+    14	const Gdiplus::Color kIconColor(255, 45, 45, 45);
+    15	
+    16	void DrawGlyph(Gdiplus::Graphics& graphics, wchar_t glyph, float size)
+    17	{
+    18	    const Gdiplus::FontFamily family(L"Segoe MDL2 Assets");
+    19	    const Gdiplus::Font font(&family, size * 0.86f, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    20	    const Gdiplus::SolidBrush brush(kIconColor);
+    21	    Gdiplus::StringFormat format(Gdiplus::StringFormat::GenericTypographic());
+    22	    format.SetAlignment(Gdiplus::StringAlignmentCenter);
+    23	    format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    24	    graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
+    25	    graphics.DrawString(&glyph, 1, &font, Gdiplus::RectF(0, 0, size, size), &format, &brush);
+    26	}
+    27	
+    28	// 글꼴에 없는 도형 아이콘을 20x20 좌표계에 그린다.
+    29	void DrawShapeIcon(Gdiplus::Graphics& graphics, Icon icon)
+    30	{
+    31	    using namespace Gdiplus;
+    32	    Pen pen(kIconColor, 1.5f);
+    33	    pen.SetLineJoin(LineJoinRound);
+    34	
+    35	    switch (icon)
+    36	    {
+    37	    case Icon::Line:
+    38	        graphics.DrawLine(&pen, 3.0f, 17.0f, 17.0f, 3.0f);
+    39	        break;
+    40	    case Icon::Rectangle:
+    41	        graphics.DrawRectangle(&pen, 2.5f, 4.5f, 15.0f, 11.0f);
+    42	        break;
+    43	    case Icon::RoundRect:
+    44	    {
+    45	        GraphicsPath path;
+    46	        path.AddArc(2.5f, 4.5f, 6.0f, 6.0f, 180.0f, 90.0f);
+    47	        path.AddArc(11.5f, 4.5f, 6.0f, 6.0f, 270.0f, 90.0f);
+    48	        path.AddArc(11.5f, 9.5f, 6.0f, 6.0f, 0.0f, 90.0f);
+    49	        path.AddArc(2.5f, 9.5f, 6.0f, 6.0f, 90.0f, 90.0f);
+    50	        path.CloseFigure();
+    51	        graphics.DrawPath(&pen, &path);
+    52	        break;
+    53	    }
+    54	    case Icon::Ellipse:
+    55	        graphics.DrawEllipse(&pen, 2.0f, 4.0f, 16.0f, 12.0f);
+    56	        break;
+    57	    case Icon::Triangle:
+    58	    {
+    59	        const PointF corners[]{ { 10.0f, 3.5f }, { 17.5f, 16.5f }, { 2.5f, 16.5f } };
+    60	        graphics.DrawPolygon(&pen, corners, 3);
+    61	        break;
+    62	    }
+    63	    case Icon::Fill: // 기울어진 페인트 통과 떨어지는 물감 한 방울
+    64	    {
+    65	        const PointF bucket[]{ { 8.5f, 3.5f }, { 15.0f, 10.0f }, { 8.5f, 16.5f }, { 2.0f, 10.0f } };
+    66	        const PointF paint[]{ { 2.0f, 10.0f }, { 15.0f, 10.0f }, { 8.5f, 16.5f } };
+    67	        const SolidBrush blue(Color(255, 0, 120, 215));
+    68	        graphics.FillPolygon(&blue, paint, 3);
+    69	        graphics.DrawPolygon(&pen, bucket, 4);
+    70	        graphics.DrawLine(&pen, 8.5f, 3.5f, 6.5f, 1.5f);
+    71	        GraphicsPath drop;
+    72	        const PointF dropPoints[]{ { 17.0f, 11.0f }, { 18.8f, 15.0f }, { 17.0f, 17.2f }, { 15.2f, 15.0f } };
+    73	        drop.AddClosedCurve(dropPoints, 4, 0.4f);
+    74	        graphics.FillPath(&blue, &drop);
+    75	        break;
+    76	    }
+    77	    default:
+    78	        ASSERT(FALSE);
+    79	        break;
+    80	    }
+    81	}
+    82	
+    83	// 배경이 투명한 32비트 아이콘 비트맵을 만든다.
+    84	HBITMAP CreateIconBitmap(Icon icon, int size)
+    85	{
+    86	    Gdiplus::Bitmap bitmap(size, size, PixelFormat32bppARGB);
+    87	    {
+    88	        Gdiplus::Graphics graphics(&bitmap);
+    89	        graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    90	        const float side = static_cast<float>(size);
+    91	        if (icon == Icon::RotateLeft)
+    92	        {
+    93	            graphics.ScaleTransform(-1.0f, 1.0f); // 오른쪽 회전 글자를 좌우로 뒤집는다.
+    94	            graphics.TranslateTransform(-side, 0.0f);
+    95	            DrawGlyph(graphics, static_cast<wchar_t>(Icon::RotateRight), side);
+    96	        }
+    97	        else if (static_cast<wchar_t>(icon) >= 0xE000)
+    98	        {
+    99	            DrawGlyph(graphics, static_cast<wchar_t>(icon), side);
+   100	        }
+   101	        else
+   102	        {
+   103	            graphics.ScaleTransform(side / kIconSize, side / kIconSize);
+   104	            DrawShapeIcon(graphics, icon);
+   105	        }
+   106	    }
+   107	    HBITMAP result = nullptr;
+   108	    bitmap.GetHBITMAP(Gdiplus::Color(0, 0, 0, 0), &result);
+   109	    return result;
+   110	}
+   111	
+   112	} // namespace
+   113	
+   114	BOOL CIconToolBar::Create(CWnd* parent, UINT id, const ToolButton* buttons, int count, bool vertical)
+   115	{
+   116	    const DWORD style = WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS | CCS_NODIVIDER | CCS_NORESIZE
+   117	        | CCS_NOPARENTALIGN;
+   118	    if (!CToolBarCtrl::Create(style, CRect(0, 0, 0, 0), parent, id))
+   119	    {
+   120	        return FALSE;
+   121	    }
+   122	    SetButtonStructSize(sizeof(TBBUTTON));
+   123	    SetMaxTextRows(0); // 단추에는 글을 표시하지 않고 풍선 도움말로만 보여 준다.
+   124	
+   125	    std::vector<TBBUTTON> items;
+   126	    for (const ToolButton* button = buttons; button != buttons + count; ++button)
+   127	    {
+   128	        TBBUTTON item{};
+   129	        if (button->command == 0)
+   130	        {
+   131	            item.fsStyle = BTNS_SEP;
+   132	        }
+   133	        else
+   134	        {
+   135	            item.iBitmap = static_cast<int>(m_buttons.size());
+   136	            item.idCommand = static_cast<int>(button->command);
+   137	            item.fsState = TBSTATE_ENABLED;
+   138	            item.fsStyle = button->style;
+   139	            item.iString = reinterpret_cast<INT_PTR>(button->tip);
+   140	            m_buttons.push_back(*button);
+   141	        }
+   142	        if (vertical)
+   143	        {
+   144	            item.fsState |= TBSTATE_WRAP; // 단추마다 줄을 바꿔 세로로 늘어놓는다.
+   145	        }
+   146	        items.push_back(item);
+   147	    }
+   148	    UpdateDpi();
+   149	    // CToolBarCtrl::AddButtons는 유니코드 빌드에서도 ANSI 메시지를 보내(afxv_w32.h) 한글 도움말이 깨진다.
+   150	    return static_cast<BOOL>(SendMessage(TB_ADDBUTTONSW, items.size(), reinterpret_cast<LPARAM>(items.data())));
+   151	}
+   152	
+   153	void CIconToolBar::UpdateDpi()
+   154	{
+   155	    const int dpi = static_cast<int>(::GetDpiForWindow(GetSafeHwnd()));
+   156	    const int iconSize = ::MulDiv(kIconSize, dpi, 96);
+   157	    const int buttonSize = ::MulDiv(kButtonSize, dpi, 96);
+   158	
+   159	    CImageList images;
+   160	    images.Create(iconSize, iconSize, ILC_COLOR32, static_cast<int>(m_buttons.size()), 1);
+   161	    for (const ToolButton& button : m_buttons)
+   162	    {
+   163	        CBitmap bitmap;
+   164	        bitmap.Attach(CreateIconBitmap(button.icon, iconSize));
+   165	        images.Add(&bitmap, RGB(0, 0, 0));
+   166	    }
+   167	
+   168	    SetBitmapSize(CSize(iconSize, iconSize));
+   169	    SetImageList(&images); // 새 목록을 먼저 연결한 다음 예전 목록을 지운다.
+   170	    m_images.DeleteImageList();
+   171	    m_images.Attach(images.Detach());
+   172	    SetButtonSize(CSize(buttonSize, buttonSize));
+   173	}
+   174	
+   175	CSize CIconToolBar::PreferredSize() const
+   176	{
+   177	    CRect bounds(0, 0, 0, 0);
+   178	    const int count = GetButtonCount();
+   179	    for (int i = 0; i < count; ++i)
+   180	    {
+   181	        CRect item;
+   182	        if (GetItemRect(i, &item))
+   183	        {
+   184	            bounds.UnionRect(&bounds, &item);
+   185	        }
+   186	    }
+   187	    return bounds.Size();
+   188	}
+=== framework.h
+     1	﻿#pragma once
+     2	
+     3	#ifndef VC_EXTRALEAN
+     4	#define VC_EXTRALEAN
+     5	#endif
+     6	
+     7	// std::min, std::max를 쓰기 위해 Windows 헤더의 min, max 매크로를 끈다.
+     8	#ifndef NOMINMAX
+     9	#define NOMINMAX
+    10	#endif
+    11	
+    12	#include "targetver.h"
+    13	
+    14	#define _ATL_CSTRING_EXPLICIT_CONSTRUCTORS
+    15	
+    16	#define _AFX_ALL_WARNINGS
+    17	
+    18	#include <afxwin.h>
+    19	#include <afxext.h>
+    20	#include <afxdlgs.h>
+    21	
+    22	#ifndef _AFX_NO_AFXCMN_SUPPORT
+    23	#include <afxcmn.h>
+    24	#endif
+    25	
+    26	#include <objidl.h>
+    27	#include <shellapi.h>
+    28	#include <shlwapi.h>
+    29	
+    30	#include <algorithm>
+    31	#include <cmath>
+    32	#include <cstring>
+    33	#include <iterator>
+    34	
+    35	// GDI+ 헤더는 min, max가 있다고 가정하므로 표준 함수를 연결해 준다.
+    36	// C4458(멤버 이름을 가리는 매개변수)은 GDI+ 헤더 자체에서 나는 경고라 여기서만 끈다.
+    37	namespace Gdiplus
+    38	{
+    39	using std::max;
+    40	using std::min;
+    41	}
+    42	#pragma warning(push)
+    43	#pragma warning(disable : 4458)
+    44	#include <gdiplus.h>
+    45	#pragma warning(pop)
+    46	#pragma comment(lib, "gdiplus.lib")
+    47	
+    48	#ifdef _UNICODE
+    49	#if defined _M_IX86
+    50	#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='x86' publicKeyToken='6595b64144ccf1df' language='*'\"")
+    51	#elif defined _M_X64
+    52	#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='amd64' publicKeyToken='6595b64144ccf1df' language='*'\"")
+    53	#else
+    54	#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+    55	#endif
+    56	#endif
+=== pch.h
+     1	﻿#pragma once
+     2	
+     3	#include "framework.h"
+diff --git a/.gitattributes b/.gitattributes
+new file mode 100644
+index 0000000..da2b97e
+--- /dev/null
++++ b/.gitattributes
+@@ -0,0 +1,17 @@
++# 어떤 Git 설정으로 내려받아도 Visual Studio가 기대하는 줄바꿈(CRLF)이 되게 한다.
++* text=auto
++*.sln      text eol=crlf
++*.vcxproj  text eol=crlf
++*.filters  text eol=crlf
++*.rc       text eol=crlf
++*.rc2      text eol=crlf
++*.h        text eol=crlf
++*.cpp      text eol=crlf
++*.ps1      text eol=crlf
++*.ico      binary
++*.png      binary
++*.bmp      binary
++*.jpg      binary
++
++# 대화 기록은 내보낸 그대로 둔다.
++ai_sessions/** -text
+diff --git a/MyPaint/MyPaint.vcxproj b/MyPaint/MyPaint.vcxproj
+index 0e73a02..e9f3850 100644
+--- a/MyPaint/MyPaint.vcxproj
++++ b/MyPaint/MyPaint.vcxproj
+@@ -62,7 +62,7 @@
+       <WarningLevel>Level4</WarningLevel>
+       <SDLCheck>true</SDLCheck>
+       <PreprocessorDefinitions>_WINDOWS;_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+-      <LanguageStandard>stdcpp14</LanguageStandard>
++      <LanguageStandard>stdcpp17</LanguageStandard>
+       <ConformanceMode>true</ConformanceMode>
+       <MultiProcessorCompilation>true</MultiProcessorCompilation>
+       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+@@ -89,7 +89,7 @@
+       <IntrinsicFunctions>true</IntrinsicFunctions>
+       <SDLCheck>true</SDLCheck>
+       <PreprocessorDefinitions>_WINDOWS;NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+-      <LanguageStandard>stdcpp14</LanguageStandard>
++      <LanguageStandard>stdcpp17</LanguageStandard>
+       <ConformanceMode>true</ConformanceMode>
+       <MultiProcessorCompilation>true</MultiProcessorCompilation>
+       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+@@ -110,20 +110,63 @@
+     </Manifest>
+   </ItemDefinitionGroup>
+   <ItemGroup>
++    <ClInclude Include="CanvasView.h" />
++    <ClInclude Include="ColorPanel.h" />
++    <ClInclude Include="core\ImageView.h" />
++    <ClInclude Include="core\Inspector.h" />
++    <ClInclude Include="core\PixelOps.h" />
++    <ClInclude Include="DibImage.h" />
++    <ClInclude Include="DrawingTools.h" />
++    <ClInclude Include="framework.h" />
++    <ClInclude Include="HistogramView.h" />
++    <ClInclude Include="IconToolBar.h" />
++    <ClInclude Include="ImageClipboard.h" />
++    <ClInclude Include="ImageFile.h" />
++    <ClInclude Include="InspectionPanel.h" />
+     <ClInclude Include="MyPaint.h" />
+     <ClInclude Include="MyPaintDlg.h" />
+-    <ClInclude Include="framework.h" />
++    <ClInclude Include="PaintDocument.h" />
+     <ClInclude Include="pch.h" />
++    <ClInclude Include="ResizeDlg.h" />
+     <ClInclude Include="Resource.h" />
++    <ClInclude Include="SelectTool.h" />
++    <ClInclude Include="ShapeTool.h" />
+     <ClInclude Include="targetver.h" />
++    <ClInclude Include="TextTool.h" />
++    <ClInclude Include="Tool.h" />
++    <ClInclude Include="UndoHistory.h" />
+   </ItemGroup>
+   <ItemGroup>
++    <ClCompile Include="CanvasView.cpp" />
++    <ClCompile Include="ColorPanel.cpp" />
++    <!-- core 폴더는 MFC에 의존하지 않으므로 미리 컴파일된 헤더(pch.h)를 쓰지 않는다. -->
++    <ClCompile Include="core\Inspector.cpp">
++      <PrecompiledHeader>NotUsing</PrecompiledHeader>
++    </ClCompile>
++    <ClCompile Include="core\PixelOps.cpp">
++      <PrecompiledHeader>NotUsing</PrecompiledHeader>
++    </ClCompile>
++    <ClCompile Include="DibImage.cpp" />
++    <ClCompile Include="DrawingTools.cpp" />
++    <ClCompile Include="HistogramView.cpp" />
++    <ClCompile Include="IconToolBar.cpp" />
++    <ClCompile Include="ImageClipboard.cpp" />
++    <ClCompile Include="ImageFile.cpp" />
++    <ClCompile Include="InspectionPanel.cpp" />
+     <ClCompile Include="MyPaint.cpp" />
+     <ClCompile Include="MyPaintDlg.cpp" />
++    <ClCompile Include="MyPaintDlgCommands.cpp" />
++    <ClCompile Include="PaintDocument.cpp" />
+     <ClCompile Include="pch.cpp">
+       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Create</PrecompiledHeader>
+       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Create</PrecompiledHeader>
+     </ClCompile>
++    <ClCompile Include="ResizeDlg.cpp" />
++    <ClCompile Include="SelectTool.cpp" />
++    <ClCompile Include="ShapeTool.cpp" />
++    <ClCompile Include="TextTool.cpp" />
++    <ClCompile Include="Tool.cpp" />
++    <ClCompile Include="UndoHistory.cpp" />
+   </ItemGroup>
+   <ItemGroup>
+     <ResourceCompile Include="MyPaint.rc" />
+@@ -131,6 +174,9 @@
+   <ItemGroup>
+     <None Include="res\MyPaint.rc2" />
+   </ItemGroup>
++  <ItemGroup>
++    <Image Include="res\MyPaint.ico" />
++  </ItemGroup>
+   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+   <ImportGroup Label="ExtensionTargets">
+   </ImportGroup>
+MyPaint
+MyPaint.sln
+README.md
+ai_sessions
+obj
+samples
+tests
+x64
+# core 단위 테스트를 빌드하고 실행한다.
+# 사용법: powershell -ExecutionPolicy Bypass -File tests\run_tests.ps1 [-Configuration Release]
+param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Release')
+
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$msbuild = & $vswhere -products * -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' |
+    Select-Object -First 1
+if (-not $msbuild) { throw 'MSBuild was not found. Install Visual Studio 2022 with C++.' }
+
+& $msbuild (Join-Path $PSScriptRoot 'CoreTests.vcxproj') /p:Configuration=$Configuration /p:Platform=x64 /v:minimal /nologo
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+& (Join-Path $PSScriptRoot "x64\$Configuration\CoreTests.exe")
+exit $LASTEXITCODE

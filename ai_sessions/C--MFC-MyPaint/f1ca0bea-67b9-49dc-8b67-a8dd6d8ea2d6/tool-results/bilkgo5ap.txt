@@ -1,0 +1,1238 @@
+=== MyPaint.cpp
+     1	﻿#include "pch.h"
+     2	#include "MyPaint.h"
+     3	#include "MyPaintDlg.h"
+     4	
+     5	#ifdef _DEBUG
+     6	#define new DEBUG_NEW
+     7	#endif
+     8	
+     9	namespace
+    10	{
+    11	
+    12	// GDI+는 쓰기 전에 시작하고, GDI+ 객체가 모두 사라진 뒤에 끝내야 한다.
+    13	class GdiPlusSession
+    14	{
+    15	public:
+    16	    GdiPlusSession()
+    17	    {
+    18	        const Gdiplus::GdiplusStartupInput input;
+    19	        Gdiplus::GdiplusStartup(&m_token, &input, nullptr);
+    20	    }
+    21	    ~GdiPlusSession() { Gdiplus::GdiplusShutdown(m_token); }
+    22	    GdiPlusSession(const GdiPlusSession&) = delete;
+    23	    GdiPlusSession& operator=(const GdiPlusSession&) = delete;
+    24	
+    25	private:
+    26	    ULONG_PTR m_token = 0;
+    27	};
+    28	
+    29	} // namespace
+    30	
+    31	BEGIN_MESSAGE_MAP(CMyPaintApp, CWinApp)
+    32	END_MESSAGE_MAP()
+    33	
+    34	CMyPaintApp theApp;
+    35	
+    36	CMyPaintApp::CMyPaintApp()
+    37	{
+    38	}
+    39	
+    40	BOOL CMyPaintApp::InitInstance()
+    41	{
+    42	    // 매니페스트의 모니터별 DPI(버전 1)는 제목 표시줄과 대화 상자 컨트롤을 다시 배율하지 않는다.
+    43	    // 이 스레드에서 만드는 창에는 Windows가 이를 처리해 주는 버전 2를 적용한다.
+    44	    ::SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    45	
+    46	    INITCOMMONCONTROLSEX icc{};
+    47	    icc.dwSize = sizeof(icc);
+    48	    icc.dwICC = ICC_WIN95_CLASSES;
+    49	    InitCommonControlsEx(&icc);
+    50	
+    51	    CWinApp::InitInstance();
+    52	
+    53	    const GdiPlusSession gdiPlus;
+    54	
+    55	    CMyPaintDlg dlg;
+    56	    if (__argc > 1)
+    57	    {
+    58	        dlg.SetStartupFile(__wargv[1]); // 탐색기의 '연결 프로그램'으로 열었을 때
+    59	    }
+    60	    m_pMainWnd = &dlg;
+    61	    dlg.DoModal();
+    62	
+    63	    return FALSE;
+    64	}
+=== MyPaint.h
+     1	﻿#pragma once
+     2	
+     3	#ifndef __AFXWIN_H__
+     4	#error "PCH에 대해 이 파일을 포함하기 전에 'pch.h'를 포함합니다."
+     5	#endif
+     6	
+     7	#include "Resource.h"
+     8	
+     9	class CMyPaintApp : public CWinApp
+    10	{
+    11	public:
+    12	    CMyPaintApp();
+    13	
+    14	    BOOL InitInstance() override;
+    15	
+    16	    DECLARE_MESSAGE_MAP()
+    17	};
+    18	
+    19	extern CMyPaintApp theApp;
+=== MyPaintDlg.h
+     1	﻿#pragma once
+     2	
+     3	#include "CanvasView.h"
+     4	#include "ColorPanel.h"
+     5	#include "IconToolBar.h"
+     6	#include "InspectionPanel.h"
+     7	#include "PaintDocument.h"
+     8	#include "Resource.h"
+     9	
+    10	// 주 대화 상자. 그림(PaintDocument), 캔버스(CCanvasView), 도구 모음과 검사 패널을 연결한다.
+    11	//  - MyPaintDlg.cpp:         창 만들기, 배치, 상태 표시, 캔버스 알림
+    12	//  - MyPaintDlgCommands.cpp: 메뉴, 도구 모음, 단축키로 실행하는 명령
+    13	class CMyPaintDlg : public CDialog, private CanvasListener
+    14	{
+    15	public:
+    16	    explicit CMyPaintDlg(CWnd* pParent = nullptr);
+    17	
+    18	    // 창이 뜨자마자 열 파일(명령줄 인수).
+    19	    void SetStartupFile(const CString& path) { m_startupFile = path; }
+    20	
+    21	#ifdef AFX_DESIGN_TIME
+    22	    enum { IDD = IDD_MYPAINT_DIALOG };
+    23	#endif
+    24	
+    25	protected:
+    26	    void DoDataExchange(CDataExchange* pDX) override;
+    27	    BOOL OnInitDialog() override;
+    28	    BOOL PreTranslateMessage(MSG* message) override;
+    29	    void OnOK() override {}     // Enter로 창이 닫히지 않게 한다
+    30	    void OnCancel() override {} // Esc도 마찬가지다. 닫기 단추는 OnClose가 처리한다
+    31	
+    32	    // ---- 창 ----
+    33	    afx_msg void OnClose();
+    34	    afx_msg BOOL OnQueryEndSession();
+    35	    afx_msg void OnSize(UINT type, int width, int height);
+    36	    afx_msg void OnGetMinMaxInfo(MINMAXINFO* info);
+    37	    afx_msg LRESULT OnDpiChanged(WPARAM wParam, LPARAM lParam);
+    38	    afx_msg void OnHScroll(UINT code, UINT position, CScrollBar* bar);
+    39	    afx_msg void OnDropFiles(HDROP drop);
+    40	
+    41	    // ---- 파일 ----
+    42	    afx_msg void OnFileNew();
+    43	    afx_msg void OnFileOpen();
+    44	    afx_msg void OnFileSave();
+    45	    afx_msg void OnFileSaveAs();
+    46	    afx_msg void OnAppExit();
+    47	
+    48	    // ---- 편집 ----
+    49	    afx_msg void OnEditUndo();
+    50	    afx_msg void OnEditRedo();
+    51	    afx_msg void OnEditCut();
+    52	    afx_msg void OnEditCopy();
+    53	    afx_msg void OnEditPaste();
+    54	    afx_msg void OnEditClear();
+    55	    afx_msg void OnEditSelectAll();
+    56	    afx_msg void OnEditDeselect();
+    57	
+    58	    // ---- 보기 ----
+    59	    afx_msg void OnViewZoomIn();
+    60	    afx_msg void OnViewZoomOut();
+    61	    afx_msg void OnViewZoom100();
+    62	    afx_msg void OnViewZoomFit();
+    63	    afx_msg void OnViewGrid();
+    64	
+    65	    // ---- 이미지 ----
+    66	    afx_msg void OnImageCrop();
+    67	    afx_msg void OnImageScale();
+    68	    afx_msg void OnImageCanvasSize();
+    69	    afx_msg void OnImageTransform(UINT id);
+    70	    afx_msg void OnImageClear();
+    71	
+    72	    // ---- 도구와 그리기 설정 ----
+    73	    afx_msg void OnSelectTool(UINT id);
+    74	    afx_msg void OnWidthIncrease();
+    75	    afx_msg void OnWidthDecrease();
+    76	    afx_msg void OnShapeStyleClicked(UINT id);
+    77	    afx_msg void OnFontClicked();
+    78	    afx_msg void OnEditColorClicked();
+    79	
+    80	    // ---- 비전 검사 ----
+    81	    afx_msg void OnInspectMode();
+    82	    afx_msg void OnInspectBinary();
+    83	    afx_msg void OnInspectExport();
+    84	
+    85	    afx_msg void OnHelpUsage();
+    86	    DECLARE_MESSAGE_MAP()
+    87	
+    88	private:
+    89	    // CanvasListener
+    90	    void OnCanvasPointerMoved(const CPoint* imagePoint) override;
+    91	    void OnCanvasViewChanged() override;
+    92	    void OnCanvasChanged() override;
+    93	    void OnColorPicked(COLORREF color, bool asColor2) override;
+    94	
+    95	    int Scale(int value) const;
+    96	    void CreateControls();
+    97	    void Layout();
+    98	    void UpdateTitle();
+    99	    void UpdateCommands(); // 메뉴와 도구 모음의 사용 가능 여부와 선택 표시
+   100	    void UpdateStatus();
+   101	
+   102	    bool IsKeyForTextInput(const MSG& message) const;
+   103	
+   104	    CString DisplayName() const;
+   105	    bool ConfirmDiscard(); // 저장하지 않은 변경을 어떻게 할지 묻는다. 취소하면 false
+   106	    bool OpenFile(const CString& path);
+   107	    bool SaveFile(bool askPath);
+   108	    bool AskSavePath(CString& path);
+   109	    void ShowResizeDialog(bool scaleImage);
+   110	
+   111	    void SetTool(ToolType type);
+   112	    void SetColor(bool isColor2, COLORREF color);
+   113	    void SetWidth(int width);
+   114	
+   115	    void UpdateInspection();
+   116	
+   117	    HICON m_hIcon = nullptr;
+   118	    HACCEL m_accelerators = nullptr;
+   119	    CString m_startupFile;
+   120	
+   121	    PaintDocument m_document;
+   122	    DrawSettings m_settings;
+   123	    ToolType m_tool = ToolType::Pencil;
+   124	    ToolType m_previousTool = ToolType::Pencil; // 스포이트로 색을 고른 뒤 돌아갈 도구
+   125	
+   126	    CCanvasView m_canvas;
+   127	    CIconToolBar m_commandBar;
+   128	    CIconToolBar m_toolBox;
+   129	    CColorPanel m_colorPanel;
+   130	    CSliderCtrl m_widthSlider;
+   131	    CStatusBarCtrl m_statusBar;
+   132	    CString m_pointerText;
+   133	
+   134	    CInspectionPanel m_inspectionPanel;
+   135	    bool m_inspecting = false;
+   136	    core::InspectionResult m_inspection;
+   137	};
+=== MyPaintDlg.cpp
+     1	﻿#include "pch.h"
+     2	#include "MyPaintDlg.h"
+     3	
+     4	#include "MyPaint.h"
+     5	
+     6	#ifdef _DEBUG
+     7	#define new DEBUG_NEW
+     8	#endif
+     9	
+    10	namespace
+    11	{
+    12	
+    13	constexpr int kMaxLineWidth = 50;
+    14	
+    15	// 상태 표시줄의 칸
+    16	enum Pane
+    17	{
+    18	    kHintPane,
+    19	    kPointerPane,
+    20	    kSelectionPane,
+    21	    kSizePane,
+    22	    kZoomPane,
+    23	    kPaneCount,
+    24	};
+    25	
+    26	constexpr ToolButton kCommandButtons[]{
+    27	    { ID_FILE_NEW, Icon::New, L"새로 만들기 (Ctrl+N)" },
+    28	    { ID_FILE_OPEN, Icon::Open, L"열기 (Ctrl+O)" },
+    29	    { ID_FILE_SAVE, Icon::Save, L"저장 (Ctrl+S)" },
+    30	    {},
+    31	    { ID_EDIT_UNDO, Icon::Undo, L"실행 취소 (Ctrl+Z)" },
+    32	    { ID_EDIT_REDO, Icon::Redo, L"다시 실행 (Ctrl+Y)" },
+    33	    {},
+    34	    { ID_EDIT_CUT, Icon::Cut, L"잘라내기 (Ctrl+X)" },
+    35	    { ID_EDIT_COPY, Icon::Copy, L"복사 (Ctrl+C)" },
+    36	    { ID_EDIT_PASTE, Icon::Paste, L"붙여넣기 (Ctrl+V)" },
+    37	    { ID_IMAGE_CROP, Icon::Crop, L"선택 영역만 남기고 자르기 (Ctrl+Shift+X)" },
+    38	    {},
+    39	    { ID_IMAGE_ROTATE_LEFT, Icon::RotateLeft, L"왼쪽으로 90도 회전" },
+    40	    { ID_IMAGE_ROTATE_RIGHT, Icon::RotateRight, L"오른쪽으로 90도 회전" },
+    41	    { ID_IMAGE_FLIP_HORIZONTAL, Icon::FlipHorizontal, L"좌우 대칭" },
+    42	    { ID_IMAGE_FLIP_VERTICAL, Icon::FlipVertical, L"상하 대칭" },
+    43	    {},
+    44	    { ID_VIEW_ZOOM_OUT, Icon::ZoomOut, L"축소 (Ctrl+PgDn)" },
+    45	    { ID_VIEW_ZOOM_IN, Icon::ZoomIn, L"확대 (Ctrl+PgUp)" },
+    46	    {},
+    47	    { ID_INSPECT_MODE, Icon::Inspect, L"비전 검사 모드 (F5)", BTNS_CHECK },
+    48	};
+    49	
+    50	constexpr ToolButton kToolButtons[]{
+    51	    { ID_TOOL_SELECT, Icon::Select, L"선택", BTNS_CHECKGROUP },
+    52	    { ID_TOOL_TEXT, Icon::Text, L"텍스트", BTNS_CHECKGROUP },
+    53	    { ID_TOOL_PENCIL, Icon::Pencil, L"연필", BTNS_CHECKGROUP },
+    54	    { ID_TOOL_BRUSH, Icon::Brush, L"브러시", BTNS_CHECKGROUP },
+    55	    { ID_TOOL_ERASER, Icon::Eraser, L"지우개", BTNS_CHECKGROUP },
+    56	    { ID_TOOL_FILL, Icon::Fill, L"채우기", BTNS_CHECKGROUP },
+    57	    { ID_TOOL_PICKER, Icon::Picker, L"스포이트", BTNS_CHECKGROUP },
+    58	    { ID_TOOL_ZOOM, Icon::Magnifier, L"돋보기", BTNS_CHECKGROUP },
+    59	    { ID_TOOL_LINE, Icon::Line, L"선", BTNS_CHECKGROUP },
+    60	    { ID_TOOL_RECTANGLE, Icon::Rectangle, L"사각형", BTNS_CHECKGROUP },
+    61	    { ID_TOOL_ROUND_RECT, Icon::RoundRect, L"둥근 사각형", BTNS_CHECKGROUP },
+    62	    { ID_TOOL_ELLIPSE, Icon::Ellipse, L"타원", BTNS_CHECKGROUP },
+    63	    { ID_TOOL_TRIANGLE, Icon::Triangle, L"삼각형", BTNS_CHECKGROUP },
+    64	};
+    65	
+    66	// 도구마다 상태 표시줄에 보여 줄 짧은 사용법 (ToolType 순서)
+    67	const wchar_t* const kToolHints[]{
+    68	    L"선택: 끌어서 고르고, 안쪽을 끌면 이동 (Ctrl: 복사)",
+    69	    L"연필: 끌어서 그리기 (오른쪽 단추: 색 2)",
+    70	    L"브러시: 부드러운 선 그리기 (오른쪽 단추: 색 2)",
+    71	    L"지우개: 색 2로 지우기",
+    72	    L"채우기: 이어진 같은 색 영역 채우기 (오른쪽 단추: 색 2)",
+    73	    L"스포이트: 왼쪽 단추는 색 1, 오른쪽 단추는 색 2로 가져오기",
+    74	    L"텍스트: 끌어서 상자 만들기, 바깥을 누르면 확정, Esc는 취소",
+    75	    L"돋보기: 왼쪽 단추로 확대, 오른쪽 단추로 축소",
+    76	    L"선: 끌어서 그리기 (Shift: 수평, 수직, 45도)",
+    77	    L"사각형: 끌어서 그리기 (Shift: 정사각형)",
+    78	    L"둥근 사각형: 끌어서 그리기 (Shift: 가로세로 같게)",
+    79	    L"타원: 끌어서 그리기 (Shift: 원)",
+    80	    L"삼각형: 끌어서 그리기 (Shift: 가로세로 같게)",
+    81	};
+    82	static_assert(std::size(kToolHints) == static_cast<size_t>(ToolType::Count), "도구마다 사용법이 하나씩 있어야 한다");
+    83	static_assert(ID_TOOL_TRIANGLE - ID_TOOL_SELECT + 1 == static_cast<int>(ToolType::Count),
+    84	    "명령 번호와 ToolType의 순서와 개수가 같아야 한다");
+    85	
+    86	} // namespace
+    87	
+    88	BEGIN_MESSAGE_MAP(CMyPaintDlg, CDialog)
+    89	    ON_WM_CLOSE()
+    90	    ON_WM_QUERYENDSESSION()
+    91	    ON_WM_SIZE()
+    92	    ON_WM_GETMINMAXINFO()
+    93	    ON_WM_HSCROLL()
+    94	    ON_WM_DROPFILES()
+    95	    ON_MESSAGE(WM_DPICHANGED, &CMyPaintDlg::OnDpiChanged)
+    96	
+    97	    ON_COMMAND(ID_FILE_NEW, &CMyPaintDlg::OnFileNew)
+    98	    ON_COMMAND(ID_FILE_OPEN, &CMyPaintDlg::OnFileOpen)
+    99	    ON_COMMAND(ID_FILE_SAVE, &CMyPaintDlg::OnFileSave)
+   100	    ON_COMMAND(ID_FILE_SAVE_AS, &CMyPaintDlg::OnFileSaveAs)
+   101	    ON_COMMAND(ID_APP_EXIT, &CMyPaintDlg::OnAppExit)
+   102	
+   103	    ON_COMMAND(ID_EDIT_UNDO, &CMyPaintDlg::OnEditUndo)
+   104	    ON_COMMAND(ID_EDIT_REDO, &CMyPaintDlg::OnEditRedo)
+   105	    ON_COMMAND(ID_EDIT_CUT, &CMyPaintDlg::OnEditCut)
+   106	    ON_COMMAND(ID_EDIT_COPY, &CMyPaintDlg::OnEditCopy)
+   107	    ON_COMMAND(ID_EDIT_PASTE, &CMyPaintDlg::OnEditPaste)
+   108	    ON_COMMAND(ID_EDIT_CLEAR, &CMyPaintDlg::OnEditClear)
+   109	    ON_COMMAND(ID_EDIT_SELECT_ALL, &CMyPaintDlg::OnEditSelectAll)
+   110	    ON_COMMAND(ID_EDIT_DESELECT, &CMyPaintDlg::OnEditDeselect)
+   111	
+   112	    ON_COMMAND(ID_VIEW_ZOOM_IN, &CMyPaintDlg::OnViewZoomIn)
+   113	    ON_COMMAND(ID_VIEW_ZOOM_OUT, &CMyPaintDlg::OnViewZoomOut)
+   114	    ON_COMMAND(ID_VIEW_ZOOM_100, &CMyPaintDlg::OnViewZoom100)
+   115	    ON_COMMAND(ID_VIEW_ZOOM_FIT, &CMyPaintDlg::OnViewZoomFit)
+   116	    ON_COMMAND(ID_VIEW_GRID, &CMyPaintDlg::OnViewGrid)
+   117	
+   118	    ON_COMMAND(ID_IMAGE_CROP, &CMyPaintDlg::OnImageCrop)
+   119	    ON_COMMAND(ID_IMAGE_SCALE, &CMyPaintDlg::OnImageScale)
+   120	    ON_COMMAND(ID_IMAGE_CANVAS_SIZE, &CMyPaintDlg::OnImageCanvasSize)
+   121	    ON_COMMAND_RANGE(ID_IMAGE_ROTATE_RIGHT, ID_IMAGE_FLIP_VERTICAL, &CMyPaintDlg::OnImageTransform)
+   122	    ON_COMMAND(ID_IMAGE_CLEAR, &CMyPaintDlg::OnImageClear)
+   123	
+   124	    ON_COMMAND_RANGE(ID_TOOL_SELECT, ID_TOOL_TRIANGLE, &CMyPaintDlg::OnSelectTool)
+   125	    ON_COMMAND(ID_WIDTH_INCREASE, &CMyPaintDlg::OnWidthIncrease)
+   126	    ON_COMMAND(ID_WIDTH_DECREASE, &CMyPaintDlg::OnWidthDecrease)
+   127	    ON_COMMAND_RANGE(IDC_OUTLINE, IDC_FILL, &CMyPaintDlg::OnShapeStyleClicked)
+   128	    ON_BN_CLICKED(IDC_FONT, &CMyPaintDlg::OnFontClicked)
+   129	    ON_BN_CLICKED(IDC_EDIT_COLOR, &CMyPaintDlg::OnEditColorClicked)
+   130	
+   131	    ON_COMMAND(ID_INSPECT_MODE, &CMyPaintDlg::OnInspectMode)
+   132	    ON_COMMAND(ID_INSPECT_BINARY, &CMyPaintDlg::OnInspectBinary)
+   133	    ON_COMMAND(ID_INSPECT_EXPORT, &CMyPaintDlg::OnInspectExport)
+   134	    ON_COMMAND(ID_HELP_USAGE, &CMyPaintDlg::OnHelpUsage)
+   135	END_MESSAGE_MAP()
+   136	
+   137	CMyPaintDlg::CMyPaintDlg(CWnd* pParent)
+   138	    : CDialog(IDD_MYPAINT_DIALOG, pParent), m_canvas(m_document, m_settings, *this)
+   139	{
+   140	    m_hIcon = AfxGetApp()->LoadIcon(IDI_MYPAINT);
+   141	
+   142	    wcscpy_s(m_settings.font.lfFaceName, L"맑은 고딕");
+   143	    m_settings.font.lfHeight = -24; // 그림 픽셀 단위. 96 DPI에서 18pt
+   144	    m_settings.font.lfWeight = FW_NORMAL;
+   145	    m_settings.font.lfCharSet = DEFAULT_CHARSET;
+   146	}
+   147	
+   148	void CMyPaintDlg::DoDataExchange(CDataExchange* pDX)
+   149	{
+   150	    CDialog::DoDataExchange(pDX);
+   151	    DDX_Control(pDX, IDC_WIDTH, m_widthSlider);
+   152	}
+   153	
+   154	int CMyPaintDlg::Scale(int value) const
+   155	{
+   156	    return ::MulDiv(value, static_cast<int>(::GetDpiForWindow(GetSafeHwnd())), 96);
+   157	}
+   158	
+   159	// ---------------------------------------------------------------- 만들기와 배치
+   160	
+   161	BOOL CMyPaintDlg::OnInitDialog()
+   162	{
+   163	    CDialog::OnInitDialog();
+   164	    SetIcon(m_hIcon, TRUE);
+   165	    SetIcon(m_hIcon, FALSE);
+   166	    m_accelerators = ::LoadAccelerators(AfxGetResourceHandle(), MAKEINTRESOURCE(IDR_ACCELERATOR));
+   167	
+   168	    CreateControls();
+   169	
+   170	    // 작업 영역보다 커지지 않는 선에서 넉넉한 크기로 시작한다.
+   171	    MONITORINFO monitor{ sizeof(monitor) };
+   172	    ::GetMonitorInfo(::MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), &monitor);
+   173	    const CRect work(monitor.rcWork);
+   174	    const int width = std::min(Scale(1240), work.Width() * 9 / 10);
+   175	    const int height = std::min(Scale(800), work.Height() * 19 / 20);
+   176	    SetWindowPos(nullptr, work.left + (work.Width() - width) / 2, work.top + (work.Height() - height) / 2, width, height,
+   177	        SWP_NOZORDER);
+   178	
+   179	    SetTool(ToolType::Pencil);
+   180	    SetWidth(m_settings.width);
+   181	    CheckDlgButton(IDC_OUTLINE, m_settings.outline ? BST_CHECKED : BST_UNCHECKED);
+   182	    CheckDlgButton(IDC_FILL, m_settings.fill ? BST_CHECKED : BST_UNCHECKED);
+   183	    Layout();
+   184	    if (!m_startupFile.IsEmpty())
+   185	    {
+   186	        OpenFile(m_startupFile);
+   187	    }
+   188	    m_canvas.NotifyChanged();
+   189	    m_canvas.SetFocus();
+   190	    return FALSE; // 포커스를 캔버스에 직접 두었다.
+   191	}
+   192	
+   193	void CMyPaintDlg::CreateControls()
+   194	{
+   195	    m_commandBar.Create(this, IDC_COMMAND_BAR, kCommandButtons, static_cast<int>(std::size(kCommandButtons)), false);
+   196	    m_toolBox.Create(this, IDC_TOOL_BOX, kToolButtons, static_cast<int>(std::size(kToolButtons)), true);
+   197	    m_canvas.Create(this, IDC_CANVAS);
+   198	    m_statusBar.Create(WS_CHILD | WS_VISIBLE | CCS_BOTTOM | SBARS_SIZEGRIP, CRect(0, 0, 0, 0), this, IDC_STATUS_BAR);
+   199	    m_statusBar.SetFont(GetFont());
+   200	    m_widthSlider.SetRange(1, kMaxLineWidth);
+   201	
+   202	    m_colorPanel.Create(this, IDC_COLOR_PANEL);
+   203	    m_colorPanel.SetColors(m_settings.color1, m_settings.color2);
+   204	    m_colorPanel.onColorChosen = [this](bool isColor2, COLORREF color) { SetColor(isColor2, color); };
+   205	    m_colorPanel.onEditRequested = [this] { OnEditColorClicked(); };
+   206	
+   207	    m_inspectionPanel.Create(this);
+   208	    m_inspectionPanel.onParamsChanged = [this] { UpdateInspection(); };
+   209	    m_inspectionPanel.onShowBinaryChanged = [this]
+   210	    {
+   211	        m_canvas.SetInspection(&m_inspection, m_inspectionPanel.IsBinaryShown());
+   212	        UpdateCommands();
+   213	    };
+   214	    m_inspectionPanel.onDefectSelected = [this](int index) { m_canvas.HighlightDefect(index); };
+   215	    m_inspectionPanel.onExportRequested = [this] { OnInspectExport(); };
+   216	}
+   217	
+   218	void CMyPaintDlg::Layout()
+   219	{
+   220	    if (m_inspectionPanel.GetSafeHwnd() == nullptr)
+   221	    {
+   222	        return; // 컨트롤을 만들기 전에 온 WM_SIZE
+   223	    }
+   224	    CRect area;
+   225	    GetClientRect(&area);
+   226	    const int gap = Scale(6);
+   227	
+   228	    // 아래: 상태 표시줄
+   229	    m_statusBar.SendMessage(WM_SIZE); // 스스로 창 아래에 맞춰 붙는다.
+   230	    CRect status;
+   231	    m_statusBar.GetWindowRect(&status);
+   232	    area.bottom -= status.Height();
+   233	    int edges[kPaneCount]{};
+   234	    int right = area.right;
+   235	    const int paneWidths[kPaneCount]{ 0, Scale(110), Scale(130), Scale(130), Scale(80) };
+   236	    for (int pane = kPaneCount - 1; pane >= 0; --pane)
+   237	    {
+   238	        edges[pane] = right;
+   239	        right -= paneWidths[pane];
+   240	    }
+   241	    m_statusBar.SetParts(kPaneCount, edges);
+   242	
+   243	    // 첫째 줄: 명령 도구 모음
+   244	    const CSize commands = m_commandBar.PreferredSize();
+   245	    m_commandBar.MoveWindow(gap, Scale(3), commands.cx, commands.cy);
+   246	    area.top += commands.cy + Scale(6);
+   247	
+   248	    // 둘째 줄: 굵기, 도형 모양, 글꼴, 색. 크기는 리소스에 정한 대로 두고 위치만 잡는다.
+   249	    const CSize colors = m_colorPanel.PreferredSize();
+   250	    const int rowHeight = colors.cy;
+   251	    int x = gap;
+   252	    const auto place = [&](int id, int spaceAfter)
+   253	    {
+   254	        CWnd* control = GetDlgItem(id);
+   255	        CRect rc;
+   256	        control->GetWindowRect(&rc);
+   257	        control->SetWindowPos(nullptr, x, area.top + (rowHeight - rc.Height()) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+   258	        x += rc.Width() + spaceAfter;
+   259	    };
+   260	    place(IDC_WIDTH_LABEL, 0);
+   261	    place(IDC_WIDTH, 0);
+   262	    place(IDC_WIDTH_VALUE, gap);
+   263	    place(IDC_OUTLINE, 0);
+   264	    place(IDC_FILL, gap);
+   265	    place(IDC_FONT, 2 * gap);
+   266	    m_colorPanel.MoveWindow(x, area.top, colors.cx, colors.cy);
+   267	    x += colors.cx + gap;
+   268	    place(IDC_EDIT_COLOR, 0);
+   269	    area.top += rowHeight + gap;
+   270	
+   271	    // 왼쪽: 도구 상자
+   272	    const CSize tools = m_toolBox.PreferredSize();
+   273	    m_toolBox.MoveWindow(gap, area.top, tools.cx, tools.cy);
+   274	    area.left += tools.cx + 2 * gap;
+   275	
+   276	    // 오른쪽: 검사 패널(켰을 때만)
+   277	    if (m_inspecting)
+   278	    {
+   279	        const int panelWidth = m_inspectionPanel.PreferredWidth();
+   280	        area.right -= panelWidth;
+   281	        m_inspectionPanel.MoveWindow(area.right, area.top, panelWidth, area.Height());
+   282	    }
+   283	
+   284	    // 남은 자리: 캔버스
+   285	    m_canvas.MoveWindow(&area);
+   286	    Invalidate();
+   287	}
+   288	
+   289	void CMyPaintDlg::OnSize(UINT type, int width, int height)
+   290	{
+   291	    CDialog::OnSize(type, width, height);
+   292	    if (type != SIZE_MINIMIZED)
+   293	    {
+   294	        Layout();
+   295	    }
+   296	}
+   297	
+   298	void CMyPaintDlg::OnGetMinMaxInfo(MINMAXINFO* info)
+   299	{
+   300	    CDialog::OnGetMinMaxInfo(info);
+   301	    info->ptMinTrackSize.x = Scale(860);
+   302	    info->ptMinTrackSize.y = Scale(620);
+   303	}
+   304	
+   305	LRESULT CMyPaintDlg::OnDpiChanged(WPARAM /*wParam*/, LPARAM /*lParam*/)
+   306	{
+   307	    // 창과 리소스 컨트롤의 크기, 글꼴은 대화 상자 관리자가 바꾸고, 나머지는 여기서 맞춘다.
+   308	    const LRESULT result = Default();
+   309	    m_commandBar.UpdateDpi();
+   310	    m_toolBox.UpdateDpi();
+   311	    m_statusBar.SetFont(GetFont());
+   312	    Layout();
+   313	    return result;
+   314	}
+   315	
+   316	// ---------------------------------------------------------------- 상태 표시
+   317	
+   318	void CMyPaintDlg::UpdateTitle()
+   319	{
+   320	    CString title;
+   321	    title.Format(L"%s%s - MyPaint", m_document.IsModified() ? L"*" : L"", DisplayName().GetString());
+   322	    CString current;
+   323	    GetWindowText(current);
+   324	    if (title != current)
+   325	    {
+   326	        SetWindowText(title);
+   327	    }
+   328	}
+   329	
+   330	void CMyPaintDlg::UpdateCommands()
+   331	{
+   332	    CMenu* menu = GetMenu();
+   333	    const auto enable = [&](UINT id, bool enabled)
+   334	    {
+   335	        menu->EnableMenuItem(id, MF_BYCOMMAND | (enabled ? MF_ENABLED : MF_GRAYED));
+   336	        m_commandBar.EnableButton(static_cast<int>(id), enabled);
+   337	    };
+   338	    const auto check = [&](UINT id, bool checked)
+   339	    {
+   340	        menu->CheckMenuItem(id, MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED));
+   341	        m_commandBar.CheckButton(static_cast<int>(id), checked);
+   342	    };
+   343	
+   344	    enable(ID_EDIT_UNDO, m_document.CanUndo());
+   345	    enable(ID_EDIT_REDO, m_document.CanRedo());
+   346	    for (const UINT id : { ID_EDIT_CUT, ID_EDIT_COPY, ID_EDIT_CLEAR, ID_EDIT_DESELECT, ID_IMAGE_CROP })
+   347	    {
+   348	        enable(id, m_document.HasSelection());
+   349	    }
+   350	    check(ID_VIEW_GRID, m_canvas.IsGridVisible());
+   351	
+   352	    check(ID_INSPECT_MODE, m_inspecting);
+   353	    enable(ID_INSPECT_BINARY, m_inspecting);
+   354	    enable(ID_INSPECT_EXPORT, m_inspecting);
+   355	    check(ID_INSPECT_BINARY, m_inspecting && m_inspectionPanel.IsBinaryShown());
+   356	
+   357	    const UINT tool = ID_TOOL_SELECT + static_cast<UINT>(m_tool);
+   358	    menu->CheckMenuRadioItem(ID_TOOL_SELECT, ID_TOOL_TRIANGLE, tool, MF_BYCOMMAND);
+   359	    m_toolBox.CheckButton(static_cast<int>(tool));
+   360	}
+   361	
+   362	void CMyPaintDlg::UpdateStatus()
+   363	{
+   364	    const auto show = [this](Pane pane, const CString& text)
+   365	    {
+   366	        if (m_statusBar.GetText(pane) != text)
+   367	        {
+   368	            m_statusBar.SetText(text, pane, 0);
+   369	        }
+   370	    };
+   371	
+   372	    show(kHintPane, kToolHints[static_cast<int>(m_tool)]);
+   373	    show(kPointerPane, m_pointerText);
+   374	
+   375	    CString text;
+   376	    if (m_document.HasSelection())
+   377	    {
+   378	        const CRect selection = m_document.Selection();
+   379	        text.Format(L"선택: %d × %d", selection.Width(), selection.Height());
+   380	    }
+   381	    show(kSelectionPane, text);
+   382	    text.Format(L"그림: %d × %d", m_document.Size().cx, m_document.Size().cy);
+   383	    show(kSizePane, text);
+   384	    text.Format(L"%g%%", m_canvas.Zoom() * 100);
+   385	    show(kZoomPane, text);
+   386	}
+   387	
+   388	void CMyPaintDlg::OnCanvasPointerMoved(const CPoint* imagePoint)
+   389	{
+   390	    m_pointerText.Empty();
+   391	    if (imagePoint != nullptr)
+   392	    {
+   393	        m_pointerText.Format(L"%d, %d px", imagePoint->x, imagePoint->y);
+   394	    }
+   395	    UpdateStatus();
+   396	}
+   397	
+   398	void CMyPaintDlg::OnCanvasViewChanged()
+   399	{
+   400	    UpdateStatus();
+   401	}
+   402	
+   403	void CMyPaintDlg::OnCanvasChanged()
+   404	{
+   405	    UpdateTitle();
+   406	    UpdateCommands();
+   407	    UpdateStatus();
+   408	    if (m_inspecting)
+   409	    {
+   410	        UpdateInspection();
+   411	    }
+   412	}
+   413	
+   414	void CMyPaintDlg::OnColorPicked(COLORREF color, bool asColor2)
+   415	{
+   416	    SetColor(asColor2, color);
+   417	    // 지금은 스포이트 도구가 실행 중이므로, 이 처리가 끝난 뒤에 원래 도구로 돌아간다.
+   418	    PostMessage(WM_COMMAND, ID_TOOL_SELECT + static_cast<UINT>(m_previousTool));
+   419	}
+   420	
+   421	// ---------------------------------------------------------------- 키보드와 창 메시지
+   422	
+   423	bool CMyPaintDlg::IsKeyForTextInput(const MSG& message) const
+   424	{
+   425	    wchar_t className[16]{};
+   426	    const CWnd* focus = GetFocus();
+   427	    if (focus == nullptr || ::GetClassName(focus->GetSafeHwnd(), className, 16) == 0 || _wcsicmp(className, L"Edit") != 0)
+   428	    {
+   429	        return false;
+   430	    }
+   431	    if (::GetKeyState(VK_CONTROL) < 0)
+   432	    {
+   433	        return message.wParam != 0 && wcschr(L"ACVXYZ", static_cast<wchar_t>(message.wParam)) != nullptr;
+   434	    }
+   435	    return message.wParam == VK_DELETE;
+   436	}
+   437	
+   438	BOOL CMyPaintDlg::PreTranslateMessage(MSG* message)
+   439	{
+   440	    // 크기 조정 창처럼 다른 대화 상자가 받은 키는 건드리지 않는다.
+   441	    const bool isMine = message->hwnd == m_hWnd || ::IsChild(m_hWnd, message->hwnd);
+   442	    if (isMine && (message->message == WM_KEYDOWN || message->message == WM_SYSKEYDOWN))
+   443	    {
+   444	        if (message->wParam == VK_ESCAPE)
+   445	        {
+   446	            m_canvas.CancelTool();
+   447	            return TRUE;
+   448	        }
+   449	        // 글을 입력하는 중에는 Ctrl+C나 Delete 같은 키를 입력 칸에 넘긴다.
+   450	        if (IsKeyForTextInput(*message))
+   451	        {
+   452	            if (message->wParam == L'A')
+   453	            {
+   454	                GetFocus()->SendMessage(EM_SETSEL, 0, -1); // 여러 줄 입력 칸은 Ctrl+A를 지원하지 않는다.
+   455	                return TRUE;
+   456	            }
+   457	        }
+   458	        else if (!m_canvas.IsDragging() && ::TranslateAccelerator(m_hWnd, m_accelerators, message))
+   459	        {
+   460	            return TRUE;
+   461	        }
+   462	    }
+   463	    return CDialog::PreTranslateMessage(message);
+   464	}
+   465	
+   466	void CMyPaintDlg::OnClose()
+   467	{
+   468	    if (ConfirmDiscard())
+   469	    {
+   470	        EndDialog(IDOK);
+   471	    }
+   472	}
+   473	
+   474	BOOL CMyPaintDlg::OnQueryEndSession()
+   475	{
+   476	    return CDialog::OnQueryEndSession() && ConfirmDiscard();
+   477	}
+   478	
+   479	void CMyPaintDlg::OnHScroll(UINT code, UINT position, CScrollBar* bar)
+   480	{
+   481	    if (bar != nullptr && bar->GetSafeHwnd() == m_widthSlider.GetSafeHwnd())
+   482	    {
+   483	        SetWidth(m_widthSlider.GetPos());
+   484	        if (code == TB_ENDTRACK)
+   485	        {
+   486	            m_canvas.SetFocus(); // 굵기를 고른 뒤 방향키로 선택 영역을 바로 옮길 수 있게 한다.
+   487	        }
+   488	    }
+   489	    CDialog::OnHScroll(code, position, bar);
+   490	}
+   491	
+   492	void CMyPaintDlg::OnDropFiles(HDROP drop)
+   493	{
+   494	    CString path;
+   495	    const UINT length = ::DragQueryFile(drop, 0, nullptr, 0);
+   496	    ::DragQueryFile(drop, 0, path.GetBuffer(static_cast<int>(length) + 1), length + 1);
+   497	    path.ReleaseBuffer();
+   498	    ::DragFinish(drop);
+   499	    if (!path.IsEmpty() && ConfirmDiscard())
+   500	    {
+   501	        OpenFile(path);
+   502	    }
+   503	}
+=== MyPaintDlgCommands.cpp
+     1	﻿// 메뉴, 도구 모음, 단축키로 실행하는 명령.
+     2	// 명령은 대부분 '하던 입력을 확정하고(FinishTool) -> 문서를 바꾸고 -> 화면에 알린다(NotifyChanged)' 순서다.
+     3	
+     4	#include "pch.h"
+     5	#include "MyPaintDlg.h"
+     6	
+     7	#include "ImageClipboard.h"
+     8	#include "ImageFile.h"
+     9	#include "ResizeDlg.h"
+    10	
+    11	#ifdef _DEBUG
+    12	#define new DEBUG_NEW
+    13	#endif
+    14	
+    15	// ---------------------------------------------------------------- 파일
+    16	
+    17	CString CMyPaintDlg::DisplayName() const
+    18	{
+    19	    return m_document.Path().IsEmpty() ? CString(L"제목 없음") : CString(::PathFindFileName(m_document.Path()));
+    20	}
+    21	
+    22	bool CMyPaintDlg::ConfirmDiscard()
+    23	{
+    24	    m_canvas.FinishTool();
+    25	    if (!m_document.IsModified())
+    26	    {
+    27	        return true;
+    28	    }
+    29	    CString question;
+    30	    question.Format(L"'%s'의 변경 내용을 저장할까요?", DisplayName().GetString());
+    31	    switch (MessageBox(question, L"MyPaint", MB_YESNOCANCEL | MB_ICONQUESTION))
+    32	    {
+    33	    case IDYES:
+    34	        return SaveFile(false);
+    35	    case IDNO:
+    36	        return true;
+    37	    default:
+    38	        return false;
+    39	    }
+    40	}
+    41	
+    42	bool CMyPaintDlg::OpenFile(const CString& path)
+    43	{
+    44	    CWaitCursor wait;
+    45	    DibImage image;
+    46	    CString error;
+    47	    if (!ImageFile::Load(path, image, error))
+    48	    {
+    49	        MessageBox(path + L"\n\n" + error, L"열기", MB_ICONWARNING);
+    50	        return false;
+    51	    }
+    52	    m_document.Reset(std::move(image), path);
+    53	    m_canvas.SetZoom(1.0, CPoint(0, 0));
+    54	    m_canvas.NotifyChanged();
+    55	    return true;
+    56	}
+    57	
+    58	bool CMyPaintDlg::AskSavePath(CString& path)
+    59	{
+    60	    CString name = DisplayName();
+    61	    ::PathRemoveExtension(name.GetBuffer());
+    62	    name.ReleaseBuffer();
+    63	
+    64	    CFileDialog dialog(FALSE, L"png", name, OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST,
+    65	        ImageFile::kSaveFilter, this);
+    66	    while (dialog.DoModal() == IDOK)
+    67	    {
+    68	        path = dialog.GetPathName();
+    69	        if (ImageFile::CanSaveAs(path))
+    70	        {
+    71	            return true;
+    72	        }
+    73	        MessageBox(L"파일 이름의 확장자를 png, jpg, bmp 중 하나로 정해 주세요.", L"저장", MB_ICONWARNING);
+    74	    }
+    75	    return false;
+    76	}
+    77	
+    78	bool CMyPaintDlg::SaveFile(bool askPath)
+    79	{
+    80	    m_canvas.FinishTool();
+    81	    if (m_document.IsFloating())
+    82	    {
+    83	        m_document.Deselect(); // 떠 있는 부분도 그림에 합쳐야 보이는 그대로 저장된다.
+    84	    }
+    85	
+    86	    CString path = m_document.Path();
+    87	    if (askPath || path.IsEmpty() || !ImageFile::CanSaveAs(path))
+    88	    {
+    89	        if (!AskSavePath(path))
+    90	        {
+    91	            m_canvas.NotifyChanged();
+    92	            return false;
+    93	        }
+    94	    }
+    95	
+    96	    CWaitCursor wait;
+    97	    CString error;
+    98	    const bool saved = ImageFile::Save(path, m_document.Image(), error);
+    99	    if (saved)
+   100	    {
+   101	        m_document.MarkSaved(path);
+   102	    }
+   103	    else
+   104	    {
+   105	        MessageBox(path + L"\n\n" + error, L"저장", MB_ICONWARNING);
+   106	    }
+   107	    m_canvas.NotifyChanged();
+   108	    return saved;
+   109	}
+   110	
+   111	void CMyPaintDlg::OnFileNew()
+   112	{
+   113	    if (ConfirmDiscard())
+   114	    {
+   115	        const CSize size = m_document.Size();
+   116	        m_document.Reset(DibImage(size.cx, size.cy, RGB(255, 255, 255)), CString());
+   117	        m_canvas.NotifyChanged();
+   118	    }
+   119	}
+   120	
+   121	void CMyPaintDlg::OnFileOpen()
+   122	{
+   123	    if (!ConfirmDiscard())
+   124	    {
+   125	        return;
+   126	    }
+   127	    CFileDialog dialog(TRUE, nullptr, nullptr, OFN_FILEMUSTEXIST | OFN_HIDEREADONLY, ImageFile::kOpenFilter, this);
+   128	    if (dialog.DoModal() == IDOK)
+   129	    {
+   130	        OpenFile(dialog.GetPathName());
+   131	    }
+   132	}
+   133	
+   134	void CMyPaintDlg::OnFileSave()
+   135	{
+   136	    SaveFile(false);
+   137	}
+   138	
+   139	void CMyPaintDlg::OnFileSaveAs()
+   140	{
+   141	    SaveFile(true);
+   142	}
+   143	
+   144	void CMyPaintDlg::OnAppExit()
+   145	{
+   146	    OnClose();
+   147	}
+   148	
+   149	// ---------------------------------------------------------------- 편집
+   150	
+   151	void CMyPaintDlg::OnEditUndo()
+   152	{
+   153	    m_canvas.FinishTool();
+   154	    m_document.Undo();
+   155	    m_canvas.NotifyChanged();
+   156	}
+   157	
+   158	void CMyPaintDlg::OnEditRedo()
+   159	{
+   160	    m_canvas.FinishTool();
+   161	    m_document.Redo();
+   162	    m_canvas.NotifyChanged();
+   163	}
+   164	
+   165	void CMyPaintDlg::OnEditCopy()
+   166	{
+   167	    if (m_document.HasSelection() && !ImageClipboard::Copy(m_hWnd, m_document.CopySelection()))
+   168	    {
+   169	        MessageBox(L"다른 프로그램이 클립보드를 쓰고 있어 복사하지 못했습니다. 잠시 뒤 다시 시도해 주세요.", L"복사",
+   170	            MB_ICONWARNING);
+   171	    }
+   172	}
+   173	
+   174	void CMyPaintDlg::OnEditCut()
+   175	{
+   176	    // 복사에 실패했는데 지우면 그림을 잃으므로, 성공했을 때만 지운다.
+   177	    if (m_document.HasSelection() && ImageClipboard::Copy(m_hWnd, m_document.CopySelection()))
+   178	    {
+   179	        OnEditClear();
+   180	    }
+   181	}
+   182	
+   183	void CMyPaintDlg::OnEditPaste()
+   184	{
+   185	    DibImage image;
+   186	    if (!ImageClipboard::HasImage() || !ImageClipboard::Paste(m_hWnd, image))
+   187	    {
+   188	        MessageBox(L"클립보드에 붙여넣을 수 있는 그림이 없습니다.", L"붙여넣기", MB_ICONINFORMATION);
+   189	        return;
+   190	    }
+   191	    SetTool(ToolType::Select);
+   192	    m_document.PasteImage(std::move(image), m_canvas.VisibleTopLeft(), m_settings.color2);
+   193	    m_canvas.NotifyChanged();
+   194	}
+   195	
+   196	void CMyPaintDlg::OnEditClear()
+   197	{
+   198	    m_document.DeleteSelection(m_settings.color2);
+   199	    m_canvas.NotifyChanged();
+   200	}
+   201	
+   202	void CMyPaintDlg::OnEditSelectAll()
+   203	{
+   204	    SetTool(ToolType::Select);
+   205	    m_document.Select(m_document.Image().Bounds());
+   206	    m_canvas.NotifyChanged();
+   207	}
+   208	
+   209	void CMyPaintDlg::OnEditDeselect()
+   210	{
+   211	    m_document.Deselect();
+   212	    m_canvas.NotifyChanged();
+   213	}
+   214	
+   215	// ---------------------------------------------------------------- 보기
+   216	
+   217	void CMyPaintDlg::OnViewZoomIn()
+   218	{
+   219	    m_canvas.ZoomStep(1);
+   220	}
+   221	
+   222	void CMyPaintDlg::OnViewZoomOut()
+   223	{
+   224	    m_canvas.ZoomStep(-1);
+   225	}
+   226	
+   227	void CMyPaintDlg::OnViewZoom100()
+   228	{
+   229	    m_canvas.SetZoom(1.0, CPoint(0, 0));
+   230	}
+   231	
+   232	void CMyPaintDlg::OnViewZoomFit()
+   233	{
+   234	    m_canvas.ZoomToFit();
+   235	}
+   236	
+   237	void CMyPaintDlg::OnViewGrid()
+   238	{
+   239	    m_canvas.ShowGrid(!m_canvas.IsGridVisible());
+   240	    UpdateCommands();
+   241	}
+   242	
+   243	// ---------------------------------------------------------------- 이미지
+   244	
+   245	void CMyPaintDlg::OnImageCrop()
+   246	{
+   247	    m_document.CropToSelection();
+   248	    m_canvas.NotifyChanged();
+   249	}
+   250	
+   251	void CMyPaintDlg::ShowResizeDialog(bool scaleImage)
+   252	{
+   253	    m_canvas.FinishTool();
+   254	    CResizeDlg dialog(m_document.Size(), scaleImage ? CResizeDlg::Mode::ScaleImage : CResizeDlg::Mode::ResizeCanvas, this);
+   255	    if (dialog.DoModal() != IDOK || dialog.NewSize() == m_document.Size())
+   256	    {
+   257	        return;
+   258	    }
+   259	    CWaitCursor wait;
+   260	    if (dialog.SelectedMode() == CResizeDlg::Mode::ScaleImage)
+   261	    {
+   262	        m_document.ScaleImage(dialog.NewSize());
+   263	    }
+   264	    else
+   265	    {
+   266	        m_document.ResizeCanvas(dialog.NewSize(), m_settings.color2);
+   267	    }
+   268	    m_canvas.NotifyChanged();
+   269	}
+   270	
+   271	void CMyPaintDlg::OnImageScale()
+   272	{
+   273	    ShowResizeDialog(true);
+   274	}
+   275	
+   276	void CMyPaintDlg::OnImageCanvasSize()
+   277	{
+   278	    ShowResizeDialog(false);
+   279	}
+   280	
+   281	void CMyPaintDlg::OnImageTransform(UINT id)
+   282	{
+   283	    core::Transform transform = core::Transform::RotateRight;
+   284	    switch (id)
+   285	    {
+   286	    case ID_IMAGE_ROTATE_RIGHT:
+   287	        transform = core::Transform::RotateRight;
+   288	        break;
+   289	    case ID_IMAGE_ROTATE_LEFT:
+   290	        transform = core::Transform::RotateLeft;
+   291	        break;
+   292	    case ID_IMAGE_ROTATE_180:
+   293	        transform = core::Transform::Rotate180;
+   294	        break;
+   295	    case ID_IMAGE_FLIP_HORIZONTAL:
+   296	        transform = core::Transform::FlipHorizontal;
+   297	        break;
+   298	    case ID_IMAGE_FLIP_VERTICAL:
+   299	        transform = core::Transform::FlipVertical;
+   300	        break;
+   301	    default:
+   302	        return;
+   303	    }
+   304	    m_canvas.FinishTool();
+   305	    m_document.Transform(transform, m_settings.color2);
+   306	    m_canvas.NotifyChanged();
+   307	}
+   308	
+   309	void CMyPaintDlg::OnImageClear()
+   310	{
+   311	    m_canvas.FinishTool();
+   312	    m_document.ClearImage(m_settings.color2);
+   313	    m_canvas.NotifyChanged();
+   314	}
+   315	
+   316	// ---------------------------------------------------------------- 도구와 그리기 설정
+   317	
+   318	void CMyPaintDlg::SetTool(ToolType type)
+   319	{
+   320	    if (type != ToolType::Picker && type != ToolType::Zoom)
+   321	    {
+   322	        m_previousTool = type;
+   323	    }
+   324	    m_tool = type;
+   325	    m_canvas.SetTool(type);
+   326	    GetDlgItem(IDC_FONT)->EnableWindow(type == ToolType::Text);
+   327	    UpdateCommands();
+   328	    UpdateStatus();
+   329	}
+   330	
+   331	void CMyPaintDlg::OnSelectTool(UINT id)
+   332	{
+   333	    SetTool(static_cast<ToolType>(id - ID_TOOL_SELECT));
+   334	    m_canvas.SetFocus();
+   335	}
+   336	
+   337	void CMyPaintDlg::SetColor(bool isColor2, COLORREF color)
+   338	{
+   339	    (isColor2 ? m_settings.color2 : m_settings.color1) = color;
+   340	    m_colorPanel.SetColors(m_settings.color1, m_settings.color2);
+   341	    m_canvas.SettingsChanged();
+   342	}
+   343	
+   344	void CMyPaintDlg::SetWidth(int width)
+   345	{
+   346	    m_settings.width = std::clamp(width, m_widthSlider.GetRangeMin(), m_widthSlider.GetRangeMax());
+   347	    m_widthSlider.SetPos(m_settings.width);
+   348	    CString text;
+   349	    text.Format(L"%dpx", m_settings.width);
+   350	    SetDlgItemText(IDC_WIDTH_VALUE, text);
+   351	    m_canvas.SettingsChanged();
+   352	}
+   353	
+   354	void CMyPaintDlg::OnWidthIncrease()
+   355	{
+   356	    SetWidth(m_settings.width + 1);
+   357	}
+   358	
+   359	void CMyPaintDlg::OnWidthDecrease()
+   360	{
+   361	    SetWidth(m_settings.width - 1);
+   362	}
+   363	
+   364	void CMyPaintDlg::OnShapeStyleClicked(UINT id)
+   365	{
+   366	    m_settings.outline = IsDlgButtonChecked(IDC_OUTLINE) != 0;
+   367	    m_settings.fill = IsDlgButtonChecked(IDC_FILL) != 0;
+   368	    if (!m_settings.outline && !m_settings.fill)
+   369	    {
+   370	        // 둘 다 끄면 아무것도 그려지지 않으므로 다른 하나를 켠다.
+   371	        const bool turnOnFill = id == IDC_OUTLINE;
+   372	        m_settings.outline = !turnOnFill;
+   373	        m_settings.fill = turnOnFill;
+   374	        CheckDlgButton(turnOnFill ? IDC_FILL : IDC_OUTLINE, BST_CHECKED);
+   375	    }
+   376	    m_canvas.SetFocus();
+   377	}
+   378	
+   379	void CMyPaintDlg::OnFontClicked()
+   380	{
+   381	    // 글꼴 대화 상자는 시스템 DPI 기준 높이를 쓰므로 그림 기준(96 DPI) 높이와 서로 바꿔 준다.
+   382	    LOGFONT font = m_settings.font;
+   383	    font.lfHeight = ::MulDiv(font.lfHeight, static_cast<int>(::GetDpiForSystem()), 96);
+   384	
+   385	    CFontDialog dialog(&font, CF_EFFECTS | CF_SCREENFONTS | CF_NOVERTFONTS, nullptr, this);
+   386	    dialog.m_cf.rgbColors = m_settings.color1;
+   387	    if (dialog.DoModal() != IDOK)
+   388	    {
+   389	        return;
+   390	    }
+   391	    dialog.GetCurrentFont(&font);
+   392	    font.lfHeight = -::MulDiv(dialog.GetSize(), 96, 720); // GetSize는 1/10 포인트 단위다.
+   393	    m_settings.font = font;
+   394	    if (dialog.GetColor() != m_settings.color1)
+   395	    {
+   396	        SetColor(false, dialog.GetColor());
+   397	    }
+   398	    m_canvas.SettingsChanged();
+   399	}
+   400	
+   401	void CMyPaintDlg::OnEditColorClicked()
+   402	{
+   403	    const bool isColor2 = m_colorPanel.IsColor2Active();
+   404	    CColorDialog dialog(isColor2 ? m_settings.color2 : m_settings.color1, CC_FULLOPEN | CC_RGBINIT, this);
+   405	    if (dialog.DoModal() == IDOK)
+   406	    {
+   407	        SetColor(isColor2, dialog.GetColor());
+   408	    }
+   409	}
+   410	
+   411	// ---------------------------------------------------------------- 비전 검사
+   412	
+   413	void CMyPaintDlg::OnInspectMode()
+   414	{
+   415	    m_inspecting = !m_inspecting;
+   416	    m_inspectionPanel.ShowWindow(m_inspecting ? SW_SHOW : SW_HIDE);
+   417	    Layout();
+   418	    UpdateInspection();
+   419	    UpdateCommands();
+   420	}
+   421	
+   422	void CMyPaintDlg::UpdateInspection()
+   423	{
+   424	    if (!m_inspecting)
+   425	    {
+   426	        m_canvas.SetInspection(nullptr, false);
+   427	        return;
+   428	    }
+   429	
+   430	    // 선택 영역이 있으면 그 안만 검사한다. 떠 있는 이미지가 있으면 보이는 그대로 합쳐서 검사한다.
+   431	    const CRect area = m_document.HasSelection() ? m_document.Selection() : m_document.Image().Bounds();
+   432	    const core::Rect roi{ area.left, area.top, area.Width(), area.Height() };
+   433	    const core::InspectionParams params = m_inspectionPanel.Params();
+   434	    if (m_document.IsFloating())
+   435	    {
+   436	        const DibImage visible = m_document.Flattened();
+   437	        m_inspection = core::Inspect(visible.View(), roi, params);
+   438	    }
+   439	    else
+   440	    {
+   441	        const DibImage& image = m_document.Image();
+   442	        m_inspection = core::Inspect(image.View(), roi, params);
+   443	    }
+   444	    m_inspectionPanel.ShowResult(m_inspection);
+   445	    m_canvas.SetInspection(&m_inspection, m_inspectionPanel.IsBinaryShown());
+   446	}
+   447	
+   448	void CMyPaintDlg::OnInspectBinary()
+   449	{
+   450	    if (m_inspecting)
+   451	    {
+   452	        m_inspectionPanel.ToggleBinary();
+   453	    }
+   454	}
+   455	
+   456	void CMyPaintDlg::OnInspectExport()
+   457	{
+   458	    if (!m_inspecting)
+   459	    {
+   460	        return;
+   461	    }
+   462	    CString name = DisplayName();
+   463	    ::PathRemoveExtension(name.GetBuffer());
+   464	    name.ReleaseBuffer();
+   465	    CFileDialog dialog(FALSE, L"csv", name + L"_검사결과", OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST,
+   466	        L"CSV 파일 (*.csv)|*.csv||", this);
+   467	    if (dialog.DoModal() != IDOK)
+   468	    {
+   469	        return;
+   470	    }
+   471	
+   472	    const std::string csv = core::ToCsv(m_inspectionPanel.Params(), m_inspection);
+   473	    try
+   474	    {
+   475	        CFile file(dialog.GetPathName(), CFile::modeCreate | CFile::modeWrite | CFile::shareDenyWrite);
+   476	        const BYTE utf8Mark[]{ 0xEF, 0xBB, 0xBF }; // Excel이 한글을 올바르게 읽도록 붙인다.
+   477	        file.Write(utf8Mark, sizeof(utf8Mark));
+   478	        file.Write(csv.data(), static_cast<UINT>(csv.size()));
+   479	        file.Close();
+   480	    }
+   481	    catch (CFileException* e)
+   482	    {
+   483	        e->Delete();
+   484	        MessageBox(L"파일을 쓸 수 없습니다. 다른 프로그램에서 열려 있는지 확인해 주세요.", L"CSV 저장", MB_ICONWARNING);
+   485	    }
+   486	}
+   487	
+   488	// ---------------------------------------------------------------- 도움말
+   489	
+   490	void CMyPaintDlg::OnHelpUsage()
+   491	{
+   492	    MessageBox(
+   493	        L"[그리기]\n"
+   494	        L"왼쪽 단추는 색 1, 오른쪽 단추는 색 2로 그립니다.\n"
+   495	        L"도형을 그릴 때 Shift를 누르면 비율이 고정됩니다.\n"
+   496	        L"그리는 중에 Esc나 다른 마우스 단추를 누르면 취소됩니다.\n"
+   497	        L"\n"
+   498	        L"[선택]\n"
+   499	        L"안쪽을 끌면 이동하고, Ctrl을 누르고 끌면 복사합니다.\n"
+   500	        L"방향키로 1픽셀씩 옮길 수 있습니다.\n"
+   501	        L"\n"
+   502	        L"[보기]\n"
+   503	        L"Ctrl+마우스 휠로 확대하고 축소합니다.\n"
+   504	        L"\n"
+   505	        L"[비전 검사]\n"
+   506	        L"F5로 켜고 끕니다. 현재 그림에서 결함을 찾아 번호를 붙입니다.\n"
+   507	        L"선택 영역이 있으면 그 안만 검사합니다.\n"
+   508	        L"F6을 누르면 이진화 영상을 볼 수 있습니다(흰색이 결함 후보).",
+   509	        L"MyPaint 사용법", MB_ICONINFORMATION);
+   510	}

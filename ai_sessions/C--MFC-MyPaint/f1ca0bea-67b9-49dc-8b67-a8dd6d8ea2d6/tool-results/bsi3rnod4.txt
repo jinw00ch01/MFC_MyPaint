@@ -1,0 +1,1144 @@
+=== ImageFile.h
+     1	﻿#pragma once
+     2	
+     3	#include "DibImage.h"
+     4	
+     5	// 그림 파일 읽기와 쓰기 (GDI+ 사용).
+     6	namespace ImageFile
+     7	{
+     8	
+     9	extern const wchar_t* const kOpenFilter; // CFileDialog에 넘기는 형식 목록
+    10	extern const wchar_t* const kSaveFilter;
+    11	
+    12	// 저장할 수 있는 확장자(bmp, png, jpg, jpeg)인지.
+    13	bool CanSaveAs(const CString& path);
+    14	
+    15	// 실패하면 false를 돌려주고 error에 사용자에게 보여 줄 이유를 적는다.
+    16	bool Load(const CString& path, DibImage& image, CString& error);
+    17	bool Save(const CString& path, const DibImage& image, CString& error);
+    18	
+    19	} // namespace ImageFile
+=== ImageFile.cpp
+     1	﻿#include "pch.h"
+     2	#include "ImageFile.h"
+     3	
+     4	#include <memory>
+     5	#include <vector>
+     6	
+     7	#ifdef _DEBUG
+     8	#define new DEBUG_NEW
+     9	#endif
+    10	
+    11	namespace ImageFile
+    12	{
+    13	
+    14	const wchar_t* const kOpenFilter =
+    15	    L"그림 파일 (*.bmp;*.png;*.jpg;*.jpeg;*.gif;*.tif;*.tiff)|*.bmp;*.png;*.jpg;*.jpeg;*.gif;*.tif;*.tiff|"
+    16	    L"모든 파일 (*.*)|*.*||";
+    17	
+    18	const wchar_t* const kSaveFilter =
+    19	    L"PNG (*.png)|*.png|JPEG (*.jpg;*.jpeg)|*.jpg;*.jpeg|24비트 비트맵 (*.bmp)|*.bmp||";
+    20	
+    21	namespace
+    22	{
+    23	
+    24	CString ExtensionOf(const CString& path)
+    25	{
+    26	    CString extension = ::PathFindExtension(path);
+    27	    extension.MakeLower();
+    28	    return extension;
+    29	}
+    30	
+    31	const wchar_t* MimeTypeFor(const CString& extension)
+    32	{
+    33	    if (extension == L".png")
+    34	    {
+    35	        return L"image/png";
+    36	    }
+    37	    if (extension == L".jpg" || extension == L".jpeg")
+    38	    {
+    39	        return L"image/jpeg";
+    40	    }
+    41	    if (extension == L".bmp")
+    42	    {
+    43	        return L"image/bmp";
+    44	    }
+    45	    return nullptr;
+    46	}
+    47	
+    48	bool FindEncoder(const wchar_t* mimeType, CLSID& id)
+    49	{
+    50	    UINT count = 0;
+    51	    UINT bytes = 0;
+    52	    if (Gdiplus::GetImageEncodersSize(&count, &bytes) != Gdiplus::Ok || bytes == 0)
+    53	    {
+    54	        return false;
+    55	    }
+    56	
+    57	    // 배열 뒤에 문자열까지 한 덩어리로 담기므로 개수가 아니라 바이트 수로 잡는다.
+    58	    std::vector<BYTE> buffer(bytes);
+    59	    auto* codecs = reinterpret_cast<Gdiplus::ImageCodecInfo*>(buffer.data());
+    60	    if (Gdiplus::GetImageEncoders(count, bytes, codecs) != Gdiplus::Ok)
+    61	    {
+    62	        return false;
+    63	    }
+    64	    for (UINT i = 0; i < count; ++i)
+    65	    {
+    66	        if (wcscmp(codecs[i].MimeType, mimeType) == 0)
+    67	        {
+    68	            id = codecs[i].Clsid;
+    69	            return true;
+    70	        }
+    71	    }
+    72	    return false;
+    73	}
+    74	
+    75	// 휴대전화 사진은 돌려 찍은 방향을 EXIF에만 적어 두므로 그 값에 맞춰 바로 세운다.
+    76	void ApplyExifOrientation(Gdiplus::Image& image)
+    77	{
+    78	    const UINT size = image.GetPropertyItemSize(PropertyTagOrientation);
+    79	    if (size == 0)
+    80	    {
+    81	        return;
+    82	    }
+    83	    std::vector<BYTE> buffer(size);
+    84	    auto* item = reinterpret_cast<Gdiplus::PropertyItem*>(buffer.data());
+    85	    if (image.GetPropertyItem(PropertyTagOrientation, size, item) != Gdiplus::Ok || item->type != PropertyTagTypeShort
+    86	        || item->length < sizeof(USHORT))
+    87	    {
+    88	        return;
+    89	    }
+    90	
+    91	    switch (*static_cast<const USHORT*>(item->value))
+    92	    {
+    93	    case 2: image.RotateFlip(Gdiplus::RotateNoneFlipX); break;
+    94	    case 3: image.RotateFlip(Gdiplus::Rotate180FlipNone); break;
+    95	    case 4: image.RotateFlip(Gdiplus::Rotate180FlipX); break;
+    96	    case 5: image.RotateFlip(Gdiplus::Rotate90FlipX); break;
+    97	    case 6: image.RotateFlip(Gdiplus::Rotate90FlipNone); break;
+    98	    case 7: image.RotateFlip(Gdiplus::Rotate270FlipX); break;
+    99	    case 8: image.RotateFlip(Gdiplus::Rotate270FlipNone); break;
+   100	    default: break;
+   101	    }
+   102	}
+   103	
+   104	} // namespace
+   105	
+   106	bool CanSaveAs(const CString& path)
+   107	{
+   108	    return MimeTypeFor(ExtensionOf(path)) != nullptr;
+   109	}
+   110	
+   111	bool Load(const CString& path, DibImage& image, CString& error)
+   112	{
+   113	    // GDI+는 Bitmap이 살아 있는 동안 파일을 잠근다. 픽셀을 옮겨 담고 바로 닫는다.
+   114	    Gdiplus::Bitmap file(path);
+   115	    if (file.GetLastStatus() != Gdiplus::Ok)
+   116	    {
+   117	        error = L"파일이 없거나, 손상되었거나, 지원하지 않는 형식입니다.";
+   118	        return false;
+   119	    }
+   120	    ApplyExifOrientation(file);
+   121	
+   122	    const int width = static_cast<int>(file.GetWidth());
+   123	    const int height = static_cast<int>(file.GetHeight());
+   124	    if (!DibImage::IsValidSize(width, height))
+   125	    {
+   126	        error.Format(L"그림이 너무 큽니다(%d × %d).\n한 변은 %d픽셀, 전체는 %lld만 픽셀까지 열 수 있습니다.", width, height,
+   127	            DibImage::kMaxSide, DibImage::kMaxPixels / 10000);
+   128	        return false;
+   129	    }
+   130	
+   131	    // 투명한 부분은 흰 바탕 위에 겹친다.
+   132	    DibImage loaded(width, height, RGB(255, 255, 255));
+   133	    {
+   134	        DibDC dc(loaded);
+   135	        Gdiplus::Graphics graphics(dc.GetSafeHdc());
+   136	        graphics.SetInterpolationMode(Gdiplus::InterpolationModeNearestNeighbor);
+   137	        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+   138	        // 파일에 적힌 DPI를 무시하고 픽셀을 1:1로 옮긴다.
+   139	        const Gdiplus::Rect target(0, 0, width, height);
+   140	        if (graphics.DrawImage(&file, target, 0, 0, width, height, Gdiplus::UnitPixel) != Gdiplus::Ok)
+   141	        {
+   142	            error = L"그림 데이터를 읽지 못했습니다. 파일이 손상되었을 수 있습니다.";
+   143	            return false;
+   144	        }
+   145	    }
+   146	    image = std::move(loaded);
+   147	    return true;
+   148	}
+   149	
+   150	bool Save(const CString& path, const DibImage& image, CString& error)
+   151	{
+   152	    const wchar_t* mimeType = MimeTypeFor(ExtensionOf(path));
+   153	    CLSID encoder{};
+   154	    if (mimeType == nullptr || !FindEncoder(mimeType, encoder))
+   155	    {
+   156	        error = L"BMP, PNG, JPG 형식으로만 저장할 수 있습니다.";
+   157	        return false;
+   158	    }
+   159	
+   160	    // 투명도가 없는 그림이므로 다른 프로그램과 가장 잘 맞는 24비트로 저장한다.
+   161	    const int width = image.Width();
+   162	    const int height = image.Height();
+   163	    const core::ConstImageView view = image.View();
+   164	    Gdiplus::Bitmap source(width, height, width * static_cast<int>(sizeof(core::Pixel)), PixelFormat32bppRGB,
+   165	        reinterpret_cast<BYTE*>(const_cast<core::Pixel*>(view.pixels)));
+   166	    const std::unique_ptr<Gdiplus::Bitmap> output(source.Clone(0, 0, width, height, PixelFormat24bppRGB));
+   167	    if (output == nullptr || output->GetLastStatus() != Gdiplus::Ok)
+   168	    {
+   169	        error = L"메모리가 부족합니다.";
+   170	        return false;
+   171	    }
+   172	    output->SetResolution(96.0f, 96.0f);
+   173	
+   174	    ULONG quality = 95;
+   175	    Gdiplus::EncoderParameters parameters{};
+   176	    parameters.Count = 1;
+   177	    parameters.Parameter[0].Guid = Gdiplus::EncoderQuality;
+   178	    parameters.Parameter[0].Type = Gdiplus::EncoderParameterValueTypeLong;
+   179	    parameters.Parameter[0].NumberOfValues = 1;
+   180	    parameters.Parameter[0].Value = &quality;
+   181	    const bool isJpeg = wcscmp(mimeType, L"image/jpeg") == 0;
+   182	
+   183	    // 저장하다 실패해도 원래 파일이 남도록 임시 파일에 쓴 뒤 바꿔치기한다.
+   184	    const CString temporary = path + L".tmp";
+   185	    if (output->Save(temporary, &encoder, isJpeg ? &parameters : nullptr) != Gdiplus::Ok
+   186	        || !::MoveFileEx(temporary, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))
+   187	    {
+   188	        ::DeleteFile(temporary);
+   189	        error = L"파일을 쓸 수 없습니다. 쓰기 권한과 남은 디스크 공간을 확인해 주세요.";
+   190	        return false;
+   191	    }
+   192	    return true;
+   193	}
+   194	
+   195	} // namespace ImageFile
+=== ImageClipboard.h
+     1	﻿#pragma once
+     2	
+     3	#include "DibImage.h"
+     4	
+     5	// Windows 클립보드로 그림 주고받기. 다른 프로그램(그림판, Word 등)과도 통한다.
+     6	namespace ImageClipboard
+     7	{
+     8	
+     9	bool HasImage();
+    10	bool Copy(HWND owner, const DibImage& image);
+    11	bool Paste(HWND owner, DibImage& image);
+    12	
+    13	} // namespace ImageClipboard
+=== ImageClipboard.cpp
+     1	﻿#include "pch.h"
+     2	#include "ImageClipboard.h"
+     3	
+     4	#ifdef _DEBUG
+     5	#define new DEBUG_NEW
+     6	#endif
+     7	
+     8	namespace
+     9	{
+    10	
+    11	// 클립보드는 한 번에 한 프로그램만 열 수 있으므로, 빠져나갈 때 반드시 닫는다.
+    12	class OpenedClipboard
+    13	{
+    14	public:
+    15	    explicit OpenedClipboard(HWND owner) : m_opened(::OpenClipboard(owner) != FALSE) {}
+    16	    ~OpenedClipboard()
+    17	    {
+    18	        if (m_opened)
+    19	        {
+    20	            ::CloseClipboard();
+    21	        }
+    22	    }
+    23	    OpenedClipboard(const OpenedClipboard&) = delete;
+    24	    OpenedClipboard& operator=(const OpenedClipboard&) = delete;
+    25	
+    26	    explicit operator bool() const { return m_opened; }
+    27	
+    28	private:
+    29	    bool m_opened;
+    30	};
+    31	
+    32	} // namespace
+    33	
+    34	bool ImageClipboard::HasImage()
+    35	{
+    36	    return ::IsClipboardFormatAvailable(CF_BITMAP) != FALSE; // CF_DIB만 있어도 Windows가 변환해 준다.
+    37	}
+    38	
+    39	bool ImageClipboard::Copy(HWND owner, const DibImage& image)
+    40	{
+    41	    // CF_DIB 형식: BITMAPINFOHEADER 바로 뒤에 픽셀이 온다. 호환성이 좋은 아래에서 위 순서로 담는다.
+    42	    const HGLOBAL memory = ::GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + image.ByteCount());
+    43	    if (memory == nullptr)
+    44	    {
+    45	        return false;
+    46	    }
+    47	    auto* header = static_cast<BITMAPINFOHEADER*>(::GlobalLock(memory));
+    48	    if (header == nullptr)
+    49	    {
+    50	        ::GlobalFree(memory);
+    51	        return false;
+    52	    }
+    53	    *header = {};
+    54	    header->biSize = sizeof(BITMAPINFOHEADER);
+    55	    header->biWidth = image.Width();
+    56	    header->biHeight = image.Height();
+    57	    header->biPlanes = 1;
+    58	    header->biBitCount = 32;
+    59	    header->biCompression = BI_RGB;
+    60	    header->biSizeImage = static_cast<DWORD>(image.ByteCount());
+    61	
+    62	    auto* pixels = reinterpret_cast<core::Pixel*>(header + 1);
+    63	    const core::ConstImageView view = image.View();
+    64	    for (int y = view.height - 1; y >= 0; --y)
+    65	    {
+    66	        std::memcpy(pixels, view.Row(y), static_cast<size_t>(view.width) * sizeof(core::Pixel));
+    67	        pixels += view.width;
+    68	    }
+    69	    ::GlobalUnlock(memory);
+    70	
+    71	    const OpenedClipboard clipboard(owner);
+    72	    if (clipboard && ::EmptyClipboard() && ::SetClipboardData(CF_DIB, memory) != nullptr)
+    73	    {
+    74	        return true; // 이제 메모리는 클립보드가 관리한다.
+    75	    }
+    76	    ::GlobalFree(memory);
+    77	    return false;
+    78	}
+    79	
+    80	bool ImageClipboard::Paste(HWND owner, DibImage& image)
+    81	{
+    82	    const OpenedClipboard clipboard(owner);
+    83	    if (!clipboard)
+    84	    {
+    85	        return false;
+    86	    }
+    87	    const auto bitmap = static_cast<HBITMAP>(::GetClipboardData(CF_BITMAP));
+    88	    BITMAP info{};
+    89	    if (bitmap == nullptr || ::GetObject(bitmap, sizeof(info), &info) == 0
+    90	        || !DibImage::IsValidSize(info.bmWidth, info.bmHeight))
+    91	    {
+    92	        return false;
+    93	    }
+    94	
+    95	    DibImage pasted(info.bmWidth, info.bmHeight, RGB(255, 255, 255));
+    96	    {
+    97	        CDC source;
+    98	        source.CreateCompatibleDC(nullptr);
+    99	        const HGDIOBJ previous = ::SelectObject(source.GetSafeHdc(), bitmap);
+   100	        DibDC target(pasted);
+   101	        target.BitBlt(0, 0, info.bmWidth, info.bmHeight, &source, 0, 0, SRCCOPY);
+   102	        ::SelectObject(source.GetSafeHdc(), previous);
+   103	    }
+   104	    image = std::move(pasted);
+   105	    return true;
+   106	}
+=== core/ImageView.h
+     1	﻿#pragma once
+     2	
+     3	// 픽셀 메모리를 가리키는 뷰와 기본 자료형.
+     4	// core 폴더의 코드는 C++ 표준 라이브러리만 쓰고, MFC와 Windows 헤더를 포함하지 않는다.
+     5	
+     6	#include <cstddef>
+     7	#include <cstdint>
+     8	
+     9	namespace core
+    10	{
+    11	
+    12	// 픽셀 하나는 0x00RRGGBB이다. 메모리에는 파랑, 초록, 빨강, 사용 안 함 순서로 놓인다.
+    13	// Windows의 32비트 DIB와 배치가 같아서 화면에 그리는 그림을 복사 없이 바로 다룰 수 있다.
+    14	using Pixel = std::uint32_t;
+    15	
+    16	// 맨 위 바이트는 색이 아니므로 비교할 때는 항상 이 마스크를 씌운다.
+    17	constexpr Pixel kRgbMask = 0x00FFFFFF;
+    18	
+    19	constexpr Pixel MakePixel(int red, int green, int blue)
+    20	{
+    21	    return (static_cast<Pixel>(red) << 16) | (static_cast<Pixel>(green) << 8) | static_cast<Pixel>(blue);
+    22	}
+    23	
+    24	constexpr int RedOf(Pixel pixel) { return static_cast<int>((pixel >> 16) & 0xFF); }
+    25	constexpr int GreenOf(Pixel pixel) { return static_cast<int>((pixel >> 8) & 0xFF); }
+    26	constexpr int BlueOf(Pixel pixel) { return static_cast<int>(pixel & 0xFF); }
+    27	
+    28	struct Rect
+    29	{
+    30	    int x = 0;
+    31	    int y = 0;
+    32	    int width = 0;
+    33	    int height = 0;
+    34	
+    35	    bool IsEmpty() const { return width <= 0 || height <= 0; }
+    36	};
+    37	
+    38	// 픽셀 메모리를 소유하지 않고 가리키기만 한다.
+    39	// 한 행의 길이가 width와 같다고 가정한다(32비트 DIB는 행 끝에 남는 바이트가 없다).
+    40	template <typename T>
+    41	struct BasicImageView
+    42	{
+    43	    T* pixels = nullptr;
+    44	    int width = 0;
+    45	    int height = 0;
+    46	
+    47	    T* Row(int y) const { return pixels + static_cast<std::ptrdiff_t>(y) * width; }
+    48	    T& At(int x, int y) const { return Row(y)[x]; }
+    49	    bool Contains(int x, int y) const { return x >= 0 && y >= 0 && x < width && y < height; }
+    50	};
+    51	
+    52	using ImageView = BasicImageView<Pixel>;
+    53	using ConstImageView = BasicImageView<const Pixel>;
+    54	
+    55	} // namespace core
+=== core/PixelOps.h
+     1	﻿#pragma once
+     2	
+     3	// 픽셀을 직접 다루는 그림 연산: 채우기, 붓 찍기, 회전과 대칭.
+     4	
+     5	#include "ImageView.h"
+     6	
+     7	namespace core
+     8	{
+     9	
+    10	// (x, y)와 같은 색으로 상하좌우가 이어진 영역을 color로 채운다.
+    11	// 바뀐 픽셀을 모두 포함하는 사각형을 돌려준다. 바뀐 것이 없으면 빈 사각형이다.
+    12	Rect FloodFill(const ImageView& image, int x, int y, Pixel color);
+    13	
+    14	enum class BrushTip
+    15	{
+    16	    Round,
+    17	    Square,
+    18	};
+    19	
+    20	// 지름(또는 한 변)이 size인 붓을 두 점 사이의 선을 따라 찍는다. 두 끝점을 모두 포함한다.
+    21	void StampLine(const ImageView& image, int x0, int y0, int x1, int y1, int size, BrushTip tip, Pixel color);
+    22	
+    23	enum class Transform
+    24	{
+    25	    RotateRight,     // 시계 방향 90도
+    26	    RotateLeft,      // 반시계 방향 90도
+    27	    Rotate180,
+    28	    FlipHorizontal,  // 좌우 대칭
+    29	    FlipVertical,    // 상하 대칭
+    30	};
+    31	
+    32	// 90도 회전이면 결과의 가로와 세로가 뒤바뀐다.
+    33	bool SwapsSides(Transform transform);
+    34	
+    35	// source를 변환해 target에 쓴다. target은 변환 뒤의 크기로 미리 만들어 두어야 한다.
+    36	void ApplyTransform(const ConstImageView& source, const ImageView& target, Transform transform);
+    37	
+    38	} // namespace core
+=== core/PixelOps.cpp
+     1	﻿#include "PixelOps.h"
+     2	
+     3	#include <algorithm>
+     4	#include <cstdlib>
+     5	#include <vector>
+     6	
+     7	namespace core
+     8	{
+     9	
+    10	Rect FloodFill(const ImageView& image, int x, int y, Pixel color)
+    11	{
+    12	    if (!image.Contains(x, y))
+    13	    {
+    14	        return {};
+    15	    }
+    16	
+    17	    const Pixel target = image.At(x, y) & kRgbMask;
+    18	    const Pixel fill = color & kRgbMask;
+    19	    if (target == fill)
+    20	    {
+    21	        return {};
+    22	    }
+    23	
+    24	    const auto isTarget = [target](Pixel pixel) { return (pixel & kRgbMask) == target; };
+    25	
+    26	    struct Seed
+    27	    {
+    28	        int x;
+    29	        int y;
+    30	    };
+    31	    std::vector<Seed> seeds{ { x, y } };
+    32	
+    33	    int minX = x;
+    34	    int maxX = x;
+    35	    int minY = y;
+    36	    int maxY = y;
+    37	
+    38	    // 픽셀 하나씩이 아니라 가로 구간 단위로 채운다. 재귀 대신 스택을 써서 넓은 영역에서도 안전하다.
+    39	    while (!seeds.empty())
+    40	    {
+    41	        const Seed seed = seeds.back();
+    42	        seeds.pop_back();
+    43	
+    44	        Pixel* row = image.Row(seed.y);
+    45	        if (!isTarget(row[seed.x]))
+    46	        {
+    47	            continue; // 다른 구간을 채울 때 이미 채워졌다.
+    48	        }
+    49	
+    50	        int left = seed.x;
+    51	        while (left > 0 && isTarget(row[left - 1]))
+    52	        {
+    53	            --left;
+    54	        }
+    55	        int right = seed.x;
+    56	        while (right + 1 < image.width && isTarget(row[right + 1]))
+    57	        {
+    58	            ++right;
+    59	        }
+    60	        std::fill(row + left, row + right + 1, fill);
+    61	
+    62	        minX = std::min(minX, left);
+    63	        maxX = std::max(maxX, right);
+    64	        minY = std::min(minY, seed.y);
+    65	        maxY = std::max(maxY, seed.y);
+    66	
+    67	        // 바로 위와 아래 행에서 이어지는 구간마다 시작점을 하나씩 넣는다.
+    68	        for (const int nextY : { seed.y - 1, seed.y + 1 })
+    69	        {
+    70	            if (nextY < 0 || nextY >= image.height)
+    71	            {
+    72	                continue;
+    73	            }
+    74	            const Pixel* next = image.Row(nextY);
+    75	            for (int i = left; i <= right; ++i)
+    76	            {
+    77	                const bool startsRun = isTarget(next[i]) && (i == left || !isTarget(next[i - 1]));
+    78	                if (startsRun)
+    79	                {
+    80	                    seeds.push_back({ i, nextY });
+    81	                }
+    82	            }
+    83	        }
+    84	    }
+    85	
+    86	    return { minX, minY, maxX - minX + 1, maxY - minY + 1 };
+    87	}
+    88	
+    89	namespace
+    90	{
+    91	
+    92	// 붓 모양의 한 행. 붓 중심에서 dy만큼 떨어진 행에서 left부터 right까지 칠한다.
+    93	struct TipRow
+    94	{
+    95	    int dy;
+    96	    int left;
+    97	    int right;
+    98	};
+    99	
+   100	std::vector<TipRow> MakeTip(int size, BrushTip tip)
+   101	{
+   102	    // 짝수 크기에서는 중심이 픽셀 사이에 놓이므로, 두 배로 늘린 좌표에서 거리를 잰다.
+   103	    const int first = -(size - 1) / 2;
+   104	    const int last = first + size - 1;
+   105	    const int doubledCenter = first + last;
+   106	
+   107	    std::vector<TipRow> rows;
+   108	    for (int dy = first; dy <= last; ++dy)
+   109	    {
+   110	        if (tip == BrushTip::Square)
+   111	        {
+   112	            rows.push_back({ dy, first, last });
+   113	            continue;
+   114	        }
+   115	
+   116	        const int distanceY = 2 * dy - doubledCenter;
+   117	        int left = 0;
+   118	        while (left > first)
+   119	        {
+   120	            const int distanceX = 2 * (left - 1) - doubledCenter;
+   121	            if (distanceX * distanceX + distanceY * distanceY > size * size)
+   122	            {
+   123	                break;
+   124	            }
+   125	            --left;
+   126	        }
+   127	        rows.push_back({ dy, left, doubledCenter - left });
+   128	    }
+   129	    return rows;
+   130	}
+   131	
+   132	void StampTip(const ImageView& image, const std::vector<TipRow>& rows, int x, int y, Pixel color)
+   133	{
+   134	    for (const TipRow& tipRow : rows)
+   135	    {
+   136	        const int py = y + tipRow.dy;
+   137	        if (py < 0 || py >= image.height)
+   138	        {
+   139	            continue;
+   140	        }
+   141	        const int left = std::max(0, x + tipRow.left);
+   142	        const int right = std::min(image.width - 1, x + tipRow.right);
+   143	        if (left <= right)
+   144	        {
+   145	            Pixel* row = image.Row(py);
+   146	            std::fill(row + left, row + right + 1, color);
+   147	        }
+   148	    }
+   149	}
+   150	
+   151	} // namespace
+   152	
+   153	void StampLine(const ImageView& image, int x0, int y0, int x1, int y1, int size, BrushTip tip, Pixel color)
+   154	{
+   155	    const std::vector<TipRow> rows = MakeTip(std::max(1, size), tip);
+   156	    const Pixel fill = color & kRgbMask;
+   157	
+   158	    // 브레젠험 직선 알고리즘으로 지나가는 점마다 붓을 찍는다.
+   159	    const int dx = std::abs(x1 - x0);
+   160	    const int dy = -std::abs(y1 - y0);
+   161	    const int stepX = x0 < x1 ? 1 : -1;
+   162	    const int stepY = y0 < y1 ? 1 : -1;
+   163	    int error = dx + dy;
+   164	    int x = x0;
+   165	    int y = y0;
+   166	
+   167	    while (true)
+   168	    {
+   169	        StampTip(image, rows, x, y, fill);
+   170	        if (x == x1 && y == y1)
+   171	        {
+   172	            break;
+   173	        }
+   174	        const int doubled = 2 * error;
+   175	        if (doubled >= dy)
+   176	        {
+   177	            error += dy;
+   178	            x += stepX;
+   179	        }
+   180	        if (doubled <= dx)
+   181	        {
+   182	            error += dx;
+   183	            y += stepY;
+   184	        }
+   185	    }
+   186	}
+   187	
+   188	bool SwapsSides(Transform transform)
+   189	{
+   190	    return transform == Transform::RotateRight || transform == Transform::RotateLeft;
+   191	}
+   192	
+   193	void ApplyTransform(const ConstImageView& source, const ImageView& target, Transform transform)
+   194	{
+   195	    const int lastX = source.width - 1;
+   196	    const int lastY = source.height - 1;
+   197	
+   198	    // 결과 픽셀 (x, y)가 원본의 어느 픽셀에서 오는지 거꾸로 찾는다.
+   199	    for (int y = 0; y < target.height; ++y)
+   200	    {
+   201	        Pixel* row = target.Row(y);
+   202	        for (int x = 0; x < target.width; ++x)
+   203	        {
+   204	            switch (transform)
+   205	            {
+   206	            case Transform::RotateRight:
+   207	                row[x] = source.At(y, lastY - x);
+   208	                break;
+   209	            case Transform::RotateLeft:
+   210	                row[x] = source.At(lastX - y, x);
+   211	                break;
+   212	            case Transform::Rotate180:
+   213	                row[x] = source.At(lastX - x, lastY - y);
+   214	                break;
+   215	            case Transform::FlipHorizontal:
+   216	                row[x] = source.At(lastX - x, y);
+   217	                break;
+   218	            case Transform::FlipVertical:
+   219	                row[x] = source.At(x, lastY - y);
+   220	                break;
+   221	            }
+   222	        }
+   223	    }
+   224	}
+   225	
+   226	} // namespace core
+=== core/Inspector.h
+     1	﻿#pragma once
+     2	
+     3	// 비전 검사 알고리즘.
+     4	// 처리 순서: 회색조 변환 -> 임계값 이진화 -> 연결 요소 라벨링 -> 면적 필터 -> OK/NG 판정
+     5	
+     6	#include "ImageView.h"
+     7	
+     8	#include <array>
+     9	#include <cstdint>
+    10	#include <string>
+    11	#include <vector>
+    12	
+    13	namespace core
+    14	{
+    15	
+    16	// 찾으려는 결함이 배경보다 어두운지, 밝은지.
+    17	enum class DefectPolarity
+    18	{
+    19	    Dark,
+    20	    Bright,
+    21	};
+    22	
+    23	struct InspectionParams
+    24	{
+    25	    DefectPolarity polarity = DefectPolarity::Dark;
+    26	    bool autoThreshold = true; // true면 Otsu 방법으로 임계값을 정한다.
+    27	    int minContrast = 40;      // 자동일 때, 결함과 배경의 평균 밝기 차이가 이보다 작으면 결함으로 보지 않는다.
+    28	    int threshold = 128;       // 어두운 결함은 이 값 이하, 밝은 결함은 이 값 초과.
+    29	    int minArea = 20;          // 이보다 작은 덩어리는 잡음으로 보고 버린다(픽셀 수).
+    30	    int maxArea = 0;           // 이보다 큰 덩어리는 버린다. 0이면 제한하지 않는다.
+    31	    int allowedCount = 0;      // 결함 개수가 이 값을 넘으면 NG.
+    32	    int allowedArea = 1000;    // 결함 면적의 합이 이 값을 넘으면 NG.
+    33	};
+    34	
+    35	// 픽셀마다 1바이트인 이미지. 회색조(0~255)와 이진 이미지(0 또는 1)에 함께 쓴다.
+    36	struct ByteImage
+    37	{
+    38	    int width = 0;
+    39	    int height = 0;
+    40	    std::vector<std::uint8_t> pixels;
+    41	};
+    42	
+    43	using Histogram = std::array<int, 256>;
+    44	
+    45	// 서로 이어진 픽셀 덩어리 하나.
+    46	struct Blob
+    47	{
+    48	    Rect box;             // 경계 상자
+    49	    double centerX = 0.0; // 무게 중심(픽셀 좌표의 평균)
+    50	    double centerY = 0.0;
+    51	    int area = 0;         // 픽셀 수
+    52	};
+    53	
+    54	struct InspectionResult
+    55	{
+    56	    Rect roi;                  // 실제로 검사한 영역(그림 좌표)
+    57	    Histogram histogram{};     // 검사 영역의 밝기 분포
+    58	    int threshold = 0;         // 실제로 적용한 임계값
+    59	    bool hasContrast = true;   // false면 밝기 차이가 작아 임계값을 정하지 않았다(자동일 때만).
+    60	    ByteImage mask;            // 이진화 결과. 크기는 roi와 같고 1이 결함 후보다.
+    61	    int candidateCount = 0;    // 면적 필터를 적용하기 전의 덩어리 수
+    62	    std::vector<Blob> defects; // 면적 필터를 통과한 결함(그림 좌표). 결함 번호는 순서 + 1이다.
+    63	    long long totalArea = 0;   // 결함 면적의 합
+    64	    bool isOk = true;          // 판정
+    65	};
+    66	
+    67	// ---- 단계별 함수 ----
+    68	
+    69	// 그림에서 roi 부분만 회색조로 바꾼다. roi는 그림 안에 있어야 한다.
+    70	ByteImage ToGray(const ConstImageView& image, const Rect& roi);
+    71	
+    72	Histogram BuildHistogram(const ByteImage& gray);
+    73	
+    74	// 두 무리로 나눴을 때 무리 사이의 분산이 가장 커지는 밝기를 찾는다(Otsu 방법).
+    75	// 결함이 없거나 아주 작으면 이 방법은 배경 잡음을 반으로 가른다. 그래서 두 무리의 평균 밝기 차이가
+    76	// minContrast보다 작은 후보는 제외하고, 남는 후보가 없으면 -1을 돌려준다.
+    77	int OtsuThreshold(const Histogram& histogram, int minContrast = 0);
+    78	
+    79	ByteImage Binarize(const ByteImage& gray, int threshold, DefectPolarity polarity);
+    80	
+    81	// 8방향으로 이어진 1 픽셀을 묶는다. 위에서 아래, 왼쪽에서 오른쪽으로 먼저 만난 순서로 돌려준다.
+    82	std::vector<Blob> FindBlobs(const ByteImage& mask);
+    83	
+    84	std::vector<Blob> FilterByArea(const std::vector<Blob>& blobs, int minArea, int maxArea);
+    85	
+    86	// ---- 전체 과정 ----
+    87	
+    88	// roi가 그림 밖으로 나가면 겹치는 부분만 검사한다. 원본 그림은 읽기만 한다.
+    89	InspectionResult Inspect(const ConstImageView& image, const Rect& roi, const InspectionParams& params);
+    90	
+    91	// 판정, 검사 조건, 결함 목록을 CSV 문자열(UTF-8)로 만든다.
+    92	std::string ToCsv(const InspectionParams& params, const InspectionResult& result);
+    93	
+    94	} // namespace core
+=== core/Inspector.cpp
+     1	﻿#include "Inspector.h"
+     2	
+     3	#include <algorithm>
+     4	#include <iomanip>
+     5	#include <iterator>
+     6	#include <locale>
+     7	#include <sstream>
+     8	
+     9	namespace core
+    10	{
+    11	
+    12	ByteImage ToGray(const ConstImageView& image, const Rect& roi)
+    13	{
+    14	    ByteImage gray;
+    15	    gray.width = roi.width;
+    16	    gray.height = roi.height;
+    17	    gray.pixels.resize(static_cast<std::size_t>(roi.width) * roi.height);
+    18	
+    19	    std::uint8_t* out = gray.pixels.data();
+    20	    for (int y = 0; y < roi.height; ++y)
+    21	    {
+    22	        const Pixel* row = image.Row(roi.y + y) + roi.x;
+    23	        for (int x = 0; x < roi.width; ++x)
+    24	        {
+    25	            // ITU-R BT.601 가중치. 정수 연산으로 반올림한다.
+    26	            const Pixel pixel = row[x];
+    27	            const int luma = 299 * RedOf(pixel) + 587 * GreenOf(pixel) + 114 * BlueOf(pixel);
+    28	            *out++ = static_cast<std::uint8_t>((luma + 500) / 1000);
+    29	        }
+    30	    }
+    31	    return gray;
+    32	}
+    33	
+    34	Histogram BuildHistogram(const ByteImage& gray)
+    35	{
+    36	    Histogram histogram{};
+    37	    for (const std::uint8_t value : gray.pixels)
+    38	    {
+    39	        ++histogram[value];
+    40	    }
+    41	    return histogram;
+    42	}
+    43	
+    44	int OtsuThreshold(const Histogram& histogram, int minContrast)
+    45	{
+    46	    long long totalCount = 0;
+    47	    double totalSum = 0.0;
+    48	    for (int value = 0; value < 256; ++value)
+    49	    {
+    50	        totalCount += histogram[value];
+    51	        totalSum += static_cast<double>(value) * histogram[value];
+    52	    }
+    53	
+    54	    long long darkCount = 0; // 밝기가 threshold 이하인 무리
+    55	    double darkSum = 0.0;
+    56	    double bestVariance = 0.0;
+    57	    int firstBest = -1;
+    58	    int lastBest = -1;
+    59	
+    60	    for (int threshold = 0; threshold < 255; ++threshold)
+    61	    {
+    62	        darkCount += histogram[threshold];
+    63	        darkSum += static_cast<double>(threshold) * histogram[threshold];
+    64	        const long long brightCount = totalCount - darkCount;
+    65	        if (darkCount == 0 || brightCount == 0)
+    66	        {
+    67	            continue;
+    68	        }
+    69	
+    70	        const double darkMean = darkSum / static_cast<double>(darkCount);
+    71	        const double brightMean = (totalSum - darkSum) / static_cast<double>(brightCount);
+    72	        const double difference = brightMean - darkMean;
+    73	        if (difference < minContrast)
+    74	        {
+    75	            continue;
+    76	        }
+    77	        const double variance =
+    78	            static_cast<double>(darkCount) * static_cast<double>(brightCount) * difference * difference;
+    79	
+    80	        if (variance > bestVariance)
+    81	        {
+    82	            bestVariance = variance;
+    83	            firstBest = threshold;
+    84	            lastBest = threshold;
+    85	        }
+    86	        else if (firstBest >= 0 && variance == bestVariance && lastBest == threshold - 1)
+    87	        {
+    88	            // 두 봉우리 사이에 빈 구간이 있으면 같은 값이 이어진다.
+    89	            lastBest = threshold;
+    90	        }
+    91	    }
+    92	
+    93	    // 이어진 구간의 가운데를 고르면 두 봉우리에서 똑같이 떨어져 잡음에 덜 흔들린다.
+    94	    return firstBest < 0 ? -1 : (firstBest + lastBest) / 2;
+    95	}
+    96	
+    97	ByteImage Binarize(const ByteImage& gray, int threshold, DefectPolarity polarity)
+    98	{
+    99	    ByteImage mask;
+   100	    mask.width = gray.width;
+   101	    mask.height = gray.height;
+   102	    mask.pixels.resize(gray.pixels.size());
+   103	
+   104	    const bool wantDark = polarity == DefectPolarity::Dark;
+   105	    std::transform(gray.pixels.begin(), gray.pixels.end(), mask.pixels.begin(),
+   106	        [=](std::uint8_t value)
+   107	        {
+   108	            const bool isDark = value <= threshold;
+   109	            return static_cast<std::uint8_t>(isDark == wantDark ? 1 : 0);
+   110	        });
+   111	    return mask;
+   112	}
+   113	
+   114	namespace
+   115	{
+   116	
+   117	// 같은 덩어리로 밝혀진 라벨을 하나로 묶는 자료 구조(union-find).
+   118	class LabelSets
+   119	{
+   120	public:
+   121	    LabelSets() : m_parent{ 0 } {} // 0번은 배경
+   122	
+   123	    int Add()
+   124	    {
+   125	        const int label = static_cast<int>(m_parent.size());
+   126	        m_parent.push_back(label);
+   127	        return label;
+   128	    }
+   129	
+   130	    int Find(int label)
+   131	    {
+   132	        while (m_parent[label] != label)
+   133	        {
+   134	            m_parent[label] = m_parent[m_parent[label]]; // 경로 압축
+   135	            label = m_parent[label];
+   136	        }
+   137	        return label;
+   138	    }
+   139	
+   140	    // 두 묶음을 합치고 대표 라벨을 돌려준다.
+   141	    int Merge(int a, int b)
+   142	    {
+   143	        const int rootA = Find(a);
+   144	        const int rootB = Find(b);
+   145	        const int root = std::min(rootA, rootB);
+   146	        m_parent[rootA] = root;
+   147	        m_parent[rootB] = root;
+   148	        return root;
+   149	    }
+   150	
+   151	    int Count() const { return static_cast<int>(m_parent.size()); }
+   152	
+   153	private:
+   154	    std::vector<int> m_parent;
+   155	};
+   156	
+   157	} // namespace
+   158	
+   159	std::vector<Blob> FindBlobs(const ByteImage& mask)
+   160	{
+   161	    const int width = mask.width;
+   162	    const int height = mask.height;
+   163	    std::vector<int> labels(mask.pixels.size(), 0);
+   164	    LabelSets sets;
+   165	
+   166	    // 첫 번째 훑기: 이미 지나온 이웃(왼쪽, 왼쪽 위, 위, 오른쪽 위)의 라벨을 물려받는다.
+   167	    // 서로 다른 라벨이 만나면 같은 덩어리라고 기록해 둔다.
+   168	    for (int y = 0; y < height; ++y)
+   169	    {
+   170	        const std::size_t rowStart = static_cast<std::size_t>(y) * width;
+   171	        for (int x = 0; x < width; ++x)
+   172	        {
+   173	            const std::size_t index = rowStart + x;
+   174	            if (mask.pixels[index] == 0)
+   175	            {
+   176	                continue;
+   177	            }
+   178	
+   179	            int label = 0;
+   180	            const auto inherit = [&](std::size_t neighbor)
+   181	            {
+   182	                const int other = labels[neighbor];
+   183	                if (other != 0)
+   184	                {
+   185	                    label = label == 0 ? other : sets.Merge(label, other);
+   186	                }
+   187	            };
+   188	
+   189	            if (x > 0)
+   190	            {
+   191	                inherit(index - 1);
+   192	            }
+   193	            if (y > 0)
+   194	            {
+   195	                const std::size_t above = index - width;
+   196	                if (x > 0)
+   197	                {
+   198	                    inherit(above - 1);
+   199	                }
+   200	                inherit(above);
+   201	                if (x + 1 < width)
+   202	                {
+   203	                    inherit(above + 1);
+   204	                }
+   205	            }
+   206	            labels[index] = label != 0 ? label : sets.Add();
+   207	        }
+   208	    }
+   209	
+   210	    // 두 번째 훑기: 대표 라벨별로 면적, 경계 상자, 좌표 합을 모은다.
+   211	    struct Stats
+   212	    {
+   213	        int area = 0;
+   214	        int minX = 0;
+   215	        int minY = 0;
+   216	        int maxX = 0;
+   217	        int maxY = 0;
+   218	        double sumX = 0.0;
+   219	        double sumY = 0.0;
+   220	    };
+   221	    std::vector<Stats> stats;
+   222	    std::vector<int> statsIndex(sets.Count(), -1); // 대표 라벨 -> stats 위치
+   223	
+   224	    for (int y = 0; y < height; ++y)
+   225	    {
+   226	        const std::size_t rowStart = static_cast<std::size_t>(y) * width;
+   227	        for (int x = 0; x < width; ++x)
+   228	        {
+   229	            const int label = labels[rowStart + x];
+   230	            if (label == 0)
+   231	            {
+   232	                continue;
+   233	            }
+   234	
+   235	            int& position = statsIndex[sets.Find(label)];
+   236	            if (position < 0)
+   237	            {
+   238	                position = static_cast<int>(stats.size());
+   239	                Stats first;
+   240	                first.minX = first.maxX = x;
+   241	                first.minY = first.maxY = y;
+   242	                stats.push_back(first);
+   243	            }
+   244	
+   245	            Stats& s = stats[position];
+   246	            ++s.area;
+   247	            s.minX = std::min(s.minX, x);
+   248	            s.maxX = std::max(s.maxX, x);
+   249	            s.maxY = y; // 위에서 아래로 훑으므로 마지막에 만난 행이 가장 아래다.
+   250	            s.sumX += x;
+   251	            s.sumY += y;
+   252	        }
+   253	    }
+   254	
+   255	    std::vector<Blob> blobs;
+   256	    blobs.reserve(stats.size());
+   257	    for (const Stats& s : stats)
+   258	    {
+   259	        Blob blob;
+   260	        blob.box = { s.minX, s.minY, s.maxX - s.minX + 1, s.maxY - s.minY + 1 };
+   261	        blob.centerX = s.sumX / s.area;
+   262	        blob.centerY = s.sumY / s.area;
+   263	        blob.area = s.area;
+   264	        blobs.push_back(blob);
+   265	    }
+   266	    return blobs;
+   267	}
+   268	
+   269	std::vector<Blob> FilterByArea(const std::vector<Blob>& blobs, int minArea, int maxArea)
+   270	{
+   271	    std::vector<Blob> passed;
+   272	    std::copy_if(blobs.begin(), blobs.end(), std::back_inserter(passed),
+   273	        [=](const Blob& blob)
+   274	        {
+   275	            return blob.area >= minArea && (maxArea <= 0 || blob.area <= maxArea);
+   276	        });
+   277	    return passed;
+   278	}
+   279	
+   280	InspectionResult Inspect(const ConstImageView& image, const Rect& roi, const InspectionParams& params)
+   281	{
+   282	    InspectionResult result;
+   283	
+   284	    // 검사 영역을 그림 안으로 제한한다.
+   285	    const int left = std::clamp(roi.x, 0, image.width);
+   286	    const int top = std::clamp(roi.y, 0, image.height);
+   287	    const int right = std::clamp(roi.x + roi.width, left, image.width);
+   288	    const int bottom = std::clamp(roi.y + roi.height, top, image.height);
+   289	    result.roi = { left, top, right - left, bottom - top };
+   290	    result.threshold = params.threshold;
+   291	    if (result.roi.IsEmpty())
+   292	    {
+   293	        return result;
+   294	    }
+   295	
+   296	    const ByteImage gray = ToGray(image, result.roi);
+   297	    result.histogram = BuildHistogram(gray);
+   298	
+   299	    if (params.autoThreshold)
+   300	    {
+   301	        const int otsu = OtsuThreshold(result.histogram, params.minContrast);
+   302	        if (otsu < 0)
+   303	        {
+   304	            // 배경과 뚜렷이 다른 부분이 없으므로 결함도 없다.
+   305	            result.hasContrast = false;
+   306	            result.mask = { gray.width, gray.height, std::vector<std::uint8_t>(gray.pixels.size(), 0) };
+   307	            return result;
+   308	        }
+   309	        result.threshold = otsu;
+   310	    }
+   311	
+   312	    result.mask = Binarize(gray, result.threshold, params.polarity);
+   313	    const std::vector<Blob> blobs = FindBlobs(result.mask);
+   314	    result.candidateCount = static_cast<int>(blobs.size());
+   315	    result.defects = FilterByArea(blobs, params.minArea, params.maxArea);
+   316	
+   317	    for (Blob& defect : result.defects)
+   318	    {
+   319	        // 검사 영역 기준 좌표를 그림 기준 좌표로 옮긴다.
+   320	        defect.box.x += left;
+   321	        defect.box.y += top;
+   322	        defect.centerX += left;
+   323	        defect.centerY += top;
+   324	        result.totalArea += defect.area;
+   325	    }
+   326	
+   327	    result.isOk = static_cast<int>(result.defects.size()) <= params.allowedCount
+   328	        && result.totalArea <= params.allowedArea;
+   329	    return result;
+   330	}
+   331	
+   332	std::string ToCsv(const InspectionParams& params, const InspectionResult& result)
+   333	{
+   334	    std::ostringstream csv;
+   335	    csv.imbue(std::locale::classic()); // 소수점과 자릿수 구분이 PC 설정에 따라 바뀌지 않게 한다.
+   336	    csv << std::fixed << std::setprecision(2);
+   337	
+   338	    const char* polarity = params.polarity == DefectPolarity::Dark ? "어두운 결함" : "밝은 결함";
+   339	    const char* method = params.autoThreshold ? "Otsu 자동" : "수동";
+   340	
+   341	    csv << "항목,값\r\n";
+   342	    csv << "판정," << (result.isOk ? "OK" : "NG") << "\r\n";
+   343	    csv << "결함 개수," << result.defects.size() << "\r\n";
+   344	    csv << "결함 면적 합계(px)," << result.totalArea << "\r\n";
+   345	    csv << "허용 개수," << params.allowedCount << "\r\n";
+   346	    csv << "허용 면적 합계(px)," << params.allowedArea << "\r\n";
+   347	    csv << "결함 종류," << polarity << "\r\n";
+   348	    csv << "임계값 방식," << method << "\r\n";
+   349	    if (params.autoThreshold)
+   350	    {
+   351	        csv << "최소 밝기 차," << params.minContrast << "\r\n";
+   352	    }
+   353	    csv << "임계값,";
+   354	    if (result.hasContrast)
+   355	    {
+   356	        csv << result.threshold << "\r\n";
+   357	    }
+   358	    else
+   359	    {
+   360	        csv << "없음(밝기 차이가 작음)\r\n";
+   361	    }
+   362	    csv << "최소 면적(px)," << params.minArea << "\r\n";
+   363	    csv << "최대 면적(px),";
+   364	    if (params.maxArea > 0)
+   365	    {
+   366	        csv << params.maxArea << "\r\n";
+   367	    }
+   368	    else
+   369	    {
+   370	        csv << "제한 없음\r\n";
+   371	    }
+   372	    csv << "검사 영역 X," << result.roi.x << "\r\n";
+   373	    csv << "검사 영역 Y," << result.roi.y << "\r\n";
+   374	    csv << "검사 영역 너비," << result.roi.width << "\r\n";
+   375	    csv << "검사 영역 높이," << result.roi.height << "\r\n";
+   376	    csv << "\r\n";
+   377	
+   378	    csv << "번호,중심 X,중심 Y,왼쪽,위,너비,높이,면적(px)\r\n";
+   379	    int number = 1;
+   380	    for (const Blob& defect : result.defects)
+   381	    {
+   382	        csv << number++ << ',' << defect.centerX << ',' << defect.centerY << ','
+   383	            << defect.box.x << ',' << defect.box.y << ',' << defect.box.width << ',' << defect.box.height << ','
+   384	            << defect.area << "\r\n";
+   385	    }
+   386	    return csv.str();
+   387	}
+   388	
+   389	} // namespace core
