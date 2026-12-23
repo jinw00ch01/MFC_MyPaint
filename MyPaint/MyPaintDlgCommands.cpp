@@ -331,7 +331,7 @@ void CMyPaintDlg::SetTool(ToolType type)
 void CMyPaintDlg::OnSelectTool(UINT id)
 {
     SetTool(static_cast<ToolType>(id - ID_TOOL_SELECT));
-    m_canvas.SetFocus();
+    GotoDlgCtrl(&m_canvas);
 }
 
 void CMyPaintDlg::SetColor(bool isColor2, COLORREF color)
@@ -415,7 +415,9 @@ void CMyPaintDlg::OnInspectMode()
     m_inspecting = !m_inspecting;
     if (!m_inspecting && ::IsChild(m_inspectionPanel, ::GetFocus()))
     {
-        m_canvas.SetFocus(); // 포커스가 숨은 패널에 남으면 방향키가 캔버스로 가지 않는다.
+        // 포커스가 숨은 패널에 남으면 방향키가 캔버스로 가지 않는다. SetFocus로 옮기면 CSV 단추에 기본 단추
+        // 스타일이 남아, 나중에 Tab으로 돌아왔을 때 Enter가 듣지 않는다. GotoDlgCtrl은 이 스타일도 정리한다.
+        GotoDlgCtrl(&m_canvas);
     }
     m_inspectionPanel.ShowWindow(m_inspecting ? SW_SHOW : SW_HIDE);
     Layout();
