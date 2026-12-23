@@ -111,7 +111,7 @@ private:
     void DrawCanvas(CDC& dc, const CRect& dirty) const;
     void DrawPixels(CDC& dc, const DibImage& image, CPoint position, const CRect& visible) const;
     void DrawGrid(CDC& dc, const CRect& visible) const;
-    void DrawDefects(CDC& dc) const;
+    void DrawDefects(CDC& dc, const CRect& dirty) const;
     void DrawHandles(CDC& dc) const;
 
     PaintDocument& m_document;

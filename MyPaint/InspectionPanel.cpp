@@ -25,12 +25,14 @@ BEGIN_MESSAGE_MAP(CInspectionPanel, CDialog)
     ON_BN_CLICKED(IDC_POLARITY_DARK, &CInspectionPanel::OnParamsChanged)
     ON_BN_CLICKED(IDC_POLARITY_BRIGHT, &CInspectionPanel::OnParamsChanged)
     ON_BN_CLICKED(IDC_AUTO_THRESHOLD, &CInspectionPanel::OnParamsChanged)
+    ON_EN_CHANGE(IDC_MIN_CONTRAST, &CInspectionPanel::OnParamsChanged)
     ON_EN_CHANGE(IDC_MIN_AREA, &CInspectionPanel::OnParamsChanged)
     ON_EN_CHANGE(IDC_MAX_AREA, &CInspectionPanel::OnParamsChanged)
     ON_EN_CHANGE(IDC_ALLOWED_COUNT, &CInspectionPanel::OnParamsChanged)
     ON_EN_CHANGE(IDC_ALLOWED_AREA, &CInspectionPanel::OnParamsChanged)
     ON_BN_CLICKED(IDC_SHOW_BINARY, &CInspectionPanel::OnBinaryClicked)
     ON_BN_CLICKED(IDC_EXPORT_CSV, &CInspectionPanel::OnExportClicked)
+    ON_NOTIFY(LVN_GETDISPINFO, IDC_DEFECT_LIST, &CInspectionPanel::OnGetDefectText)
     ON_NOTIFY(LVN_ITEMCHANGED, IDC_DEFECT_LIST, &CInspectionPanel::OnDefectListChanged)
     ON_MESSAGE(WM_DPICHANGED_AFTERPARENT, &CInspectionPanel::OnDpiChanged)
 END_MESSAGE_MAP()
@@ -61,10 +63,12 @@ BOOL CInspectionPanel::OnInitDialog()
     CheckDlgButton(IDC_AUTO_THRESHOLD, defaults.autoThreshold ? BST_CHECKED : BST_UNCHECKED);
     m_threshold.SetRange(0, 255);
     m_threshold.SetPos(defaults.threshold);
+    SetDlgItemInt(IDC_MIN_CONTRAST, defaults.minContrast);
     SetDlgItemInt(IDC_MIN_AREA, defaults.minArea);
     SetDlgItemInt(IDC_MAX_AREA, defaults.maxArea);
     SetDlgItemInt(IDC_ALLOWED_COUNT, defaults.allowedCount);
     SetDlgItemInt(IDC_ALLOWED_AREA, defaults.allowedArea);
+    static_cast<CEdit*>(GetDlgItem(IDC_MIN_CONTRAST))->SetLimitText(3);
     for (const int id : { IDC_MIN_AREA, IDC_MAX_AREA, IDC_ALLOWED_COUNT, IDC_ALLOWED_AREA })
     {
         static_cast<CEdit*>(GetDlgItem(id))->SetLimitText(8);
@@ -90,6 +94,7 @@ core::InspectionParams CInspectionPanel::Params() const
     params.polarity = IsDlgButtonChecked(IDC_POLARITY_BRIGHT) != 0 ? core::DefectPolarity::Bright
                                                                    : core::DefectPolarity::Dark;
     params.autoThreshold = IsDlgButtonChecked(IDC_AUTO_THRESHOLD) != 0;
+    params.minContrast = number(IDC_MIN_CONTRAST);
     params.threshold = m_threshold.GetPos();
     params.minArea = number(IDC_MIN_AREA);
     params.maxArea = number(IDC_MAX_AREA);
@@ -112,6 +117,7 @@ void CInspectionPanel::ToggleBinary()
 void CInspectionPanel::ShowResult(const core::InspectionResult& result)
 {
     m_updating = true;
+    m_result = &result;
 
     m_histogram.SetData(result, Params().polarity);
     CString threshold(L"-");
@@ -121,15 +127,15 @@ void CInspectionPanel::ShowResult(const core::InspectionResult& result)
         threshold.Format(L"%d", result.threshold);
     }
     SetDlgItemText(IDC_THRESHOLD_VALUE, threshold);
+    GetDlgItem(IDC_MIN_CONTRAST)->EnableWindow(IsDlgButtonChecked(IDC_AUTO_THRESHOLD) != 0);
 
-    m_isOk = result.isOk;
     SetDlgItemText(IDC_VERDICT, result.isOk ? L"OK" : L"NG");
     GetDlgItem(IDC_VERDICT)->Invalidate();
 
     CString summary;
     if (!result.hasContrast)
     {
-        summary = L"밝기가 한 가지뿐이라 나눌 결함이 없습니다.";
+        summary = L"배경과 밝기가 뚜렷이 다른 부분이 없습니다.";
     }
     else
     {
@@ -142,23 +148,42 @@ void CInspectionPanel::ShowResult(const core::InspectionResult& result)
     area.Format(L"검사 영역: (%d, %d) %d × %d", result.roi.x, result.roi.y, result.roi.width, result.roi.height);
     SetDlgItemText(IDC_ROI, area);
 
-    m_list.SetRedraw(FALSE);
-    m_list.DeleteAllItems();
-    for (int i = 0; i < static_cast<int>(result.defects.size()); ++i)
-    {
-        const core::Blob& defect = result.defects[i];
-        CString text;
-        text.Format(L"%d", i + 1);
-        m_list.InsertItem(i, text);
-        text.Format(L"%.1f, %.1f", defect.centerX, defect.centerY);
-        m_list.SetItemText(i, kCenterColumn, text);
-        text.Format(L"%d × %d", defect.box.width, defect.box.height);
-        m_list.SetItemText(i, kSizeColumn, text);
-        text.Format(L"%d", defect.area);
-        m_list.SetItemText(i, kAreaColumn, text);
-    }
-    m_list.SetRedraw(TRUE);
+    m_list.SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
+    m_list.SetItemCountEx(static_cast<int>(result.defects.size()), 0);
     m_updating = false;
+}
+
+// 목록은 화면에 보이는 줄의 글만 물어보는 가상 목록이다. 결함이 수만 개여도 느려지지 않는다.
+void CInspectionPanel::OnGetDefectText(NMHDR* header, LRESULT* result)
+{
+    *result = 0;
+    LVITEM& item = reinterpret_cast<NMLVDISPINFO*>(header)->item;
+    if ((item.mask & LVIF_TEXT) == 0 || m_result == nullptr
+        || item.iItem >= static_cast<int>(m_result->defects.size()))
+    {
+        return;
+    }
+
+    const core::Blob& defect = m_result->defects[item.iItem];
+    CString text;
+    switch (item.iSubItem)
+    {
+    case kNumberColumn:
+        text.Format(L"%d", item.iItem + 1);
+        break;
+    case kCenterColumn:
+        text.Format(L"%.1f, %.1f", defect.centerX, defect.centerY);
+        break;
+    case kSizeColumn:
+        text.Format(L"%d × %d", defect.box.width, defect.box.height);
+        break;
+    case kAreaColumn:
+        text.Format(L"%d", defect.area);
+        break;
+    default:
+        break;
+    }
+    wcsncpy_s(item.pszText, item.cchTextMax, text, _TRUNCATE);
 }
 
 // ---------------------------------------------------------------- 알림 처리
@@ -215,7 +240,7 @@ HBRUSH CInspectionPanel::OnCtlColor(CDC* dc, CWnd* control, UINT type)
     {
         dc->SetTextColor(RGB(255, 255, 255));
         dc->SetBkMode(TRANSPARENT);
-        return m_isOk ? m_okBrush : m_ngBrush;
+        return m_result == nullptr || m_result->isOk ? m_okBrush : m_ngBrush;
     }
     return CDialog::OnCtlColor(dc, control, type);
 }

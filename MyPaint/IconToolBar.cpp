@@ -155,7 +155,8 @@ BOOL CIconToolBar::Create(CWnd* parent, UINT id, const std::vector<ToolButton>& 
         items.push_back(item);
     }
     UpdateDpi();
-    return AddButtons(static_cast<int>(items.size()), items.data());
+    // CToolBarCtrl::AddButtons는 유니코드 빌드에서도 ANSI 메시지를 보내(afxv_w32.h) 한글 도움말이 깨진다.
+    return static_cast<BOOL>(SendMessage(TB_ADDBUTTONSW, items.size(), reinterpret_cast<LPARAM>(items.data())));
 }
 
 void CIconToolBar::UpdateDpi()

@@ -42,6 +42,7 @@
 #define IDC_ROI                         1053
 #define IDC_DEFECT_LIST                 1054
 #define IDC_EXPORT_CSV                  1055
+#define IDC_MIN_CONTRAST                1056
 
 #define ID_TOOL_SELECT                  32800
 #define ID_TOOL_PENCIL                  32801

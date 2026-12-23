@@ -24,6 +24,7 @@ struct InspectionParams
 {
     DefectPolarity polarity = DefectPolarity::Dark;
     bool autoThreshold = true; // true면 Otsu 방법으로 임계값을 정한다.
+    int minContrast = 40;      // 자동일 때, 결함과 배경의 평균 밝기 차이가 이보다 작으면 결함으로 보지 않는다.
     int threshold = 128;       // 어두운 결함은 이 값 이하, 밝은 결함은 이 값 초과.
     int minArea = 20;          // 이보다 작은 덩어리는 잡음으로 보고 버린다(픽셀 수).
     int maxArea = 0;           // 이보다 큰 덩어리는 버린다. 0이면 제한하지 않는다.
@@ -55,7 +56,7 @@ struct InspectionResult
     Rect roi;                  // 실제로 검사한 영역(그림 좌표)
     Histogram histogram{};     // 검사 영역의 밝기 분포
     int threshold = 0;         // 실제로 적용한 임계값
-    bool hasContrast = true;   // false면 밝기가 한 가지뿐이라 Otsu로 나눌 수 없었다.
+    bool hasContrast = true;   // false면 밝기 차이가 작아 임계값을 정하지 않았다(자동일 때만).
     ByteImage mask;            // 이진화 결과. 크기는 roi와 같고 1이 결함 후보다.
     int candidateCount = 0;    // 면적 필터를 적용하기 전의 덩어리 수
     std::vector<Blob> defects; // 면적 필터를 통과한 결함(그림 좌표). 결함 번호는 순서 + 1이다.
@@ -70,9 +71,10 @@ ByteImage ToGray(const ConstImageView& image, const Rect& roi);
 
 Histogram BuildHistogram(const ByteImage& gray);
 
-// 두 무리로 나눴을 때 무리 사이의 분산이 가장 커지는 밝기를 찾는다.
-// 밝기가 한 가지뿐이라 나눌 수 없으면 -1을 돌려준다.
-int OtsuThreshold(const Histogram& histogram);
+// 두 무리로 나눴을 때 무리 사이의 분산이 가장 커지는 밝기를 찾는다(Otsu 방법).
+// 결함이 없거나 아주 작으면 이 방법은 배경 잡음을 반으로 가른다. 그래서 두 무리의 평균 밝기 차이가
+// minContrast보다 작은 후보는 제외하고, 남는 후보가 없으면 -1을 돌려준다.
+int OtsuThreshold(const Histogram& histogram, int minContrast = 0);
 
 ByteImage Binarize(const ByteImage& gray, int threshold, DefectPolarity polarity);
 

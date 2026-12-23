@@ -21,7 +21,7 @@ public:
     core::InspectionParams Params() const;
     bool IsBinaryShown() const;
     void ToggleBinary();
-    void ShowResult(const core::InspectionResult& result);
+    void ShowResult(const core::InspectionResult& result); // result는 다음 호출 때까지 살아 있어야 한다
 
 protected:
     void DoDataExchange(CDataExchange* pDX) override;
@@ -35,6 +35,7 @@ protected:
     afx_msg void OnParamsChanged();
     afx_msg void OnBinaryClicked();
     afx_msg void OnExportClicked();
+    afx_msg void OnGetDefectText(NMHDR* header, LRESULT* result);
     afx_msg void OnDefectListChanged(NMHDR* header, LRESULT* result);
     afx_msg LRESULT OnDpiChanged(WPARAM wParam, LPARAM lParam);
     DECLARE_MESSAGE_MAP()
@@ -48,10 +49,10 @@ private:
     CSliderCtrl m_threshold;
     CListCtrl m_list;
     CFont m_verdictFont;
+    const core::InspectionResult* m_result = nullptr;
     CBrush m_okBrush{ RGB(16, 137, 62) };
     CBrush m_ngBrush{ RGB(209, 17, 35) };
 
     int m_width = 0;       // 리소스에 정한 너비를 현재 DPI의 픽셀로 바꾼 값
-    bool m_isOk = true;
     bool m_updating = true; // 코드가 컨트롤을 바꾸는 동안 알림을 무시한다
 };

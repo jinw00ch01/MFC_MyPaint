@@ -679,7 +679,7 @@ void CCanvasView::DrawCanvas(CDC& dc, const CRect& dirty) const
     }
     dc.RestoreDC(saved);
 
-    DrawDefects(dc);
+    DrawDefects(dc, dirty);
     if (m_document.HasSelection())
     {
         DrawDashedFrame(dc, ImageToClient(m_document.Selection()));
@@ -737,14 +737,12 @@ void CCanvasView::DrawDashedFrame(CDC& dc, const CRect& rc) const
     graphics.DrawRectangle(&black, frame);
 }
 
-void CCanvasView::DrawDefects(CDC& dc) const
+void CCanvasView::DrawDefects(CDC& dc, const CRect& dirty) const
 {
     if (m_inspection == nullptr)
     {
         return;
     }
-    CRect client;
-    GetClientRect(&client);
 
     CFont font;
     font.CreateFont(-Scale(12), 0, 0, 0, FW_BOLD, FALSE, FALSE, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
@@ -766,11 +764,11 @@ void CCanvasView::DrawDefects(CDC& dc) const
         CRect box = ImageToClient(ToCRect(defect.box));
         box.InflateRect(Scale(3), Scale(3));
         CRect withLabel = box;
-        withLabel.InflateRect(Scale(20), Scale(20));
+        withLabel.InflateRect(Scale(50), Scale(20));
         CRect overlap;
-        if (!overlap.IntersectRect(&withLabel, &client))
+        if (!overlap.IntersectRect(&withLabel, &dirty))
         {
-            continue; // 결함이 수천 개라도 화면에 보이는 것만 그린다.
+            continue; // 결함이 아주 많아도 다시 그릴 곳에 있는 것만 그린다.
         }
 
         dc.SelectObject(highlighted ? &highlightPen : &normalPen);

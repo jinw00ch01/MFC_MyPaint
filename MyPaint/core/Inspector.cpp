@@ -41,7 +41,7 @@ Histogram BuildHistogram(const ByteImage& gray)
     return histogram;
 }
 
-int OtsuThreshold(const Histogram& histogram)
+int OtsuThreshold(const Histogram& histogram, int minContrast)
 {
     long long totalCount = 0;
     double totalSum = 0.0;
@@ -70,6 +70,10 @@ int OtsuThreshold(const Histogram& histogram)
         const double darkMean = darkSum / static_cast<double>(darkCount);
         const double brightMean = (totalSum - darkSum) / static_cast<double>(brightCount);
         const double difference = brightMean - darkMean;
+        if (difference < minContrast)
+        {
+            continue;
+        }
         const double variance =
             static_cast<double>(darkCount) * static_cast<double>(brightCount) * difference * difference;
 
@@ -294,10 +298,10 @@ InspectionResult Inspect(const ConstImageView& image, const Rect& roi, const Ins
 
     if (params.autoThreshold)
     {
-        const int otsu = OtsuThreshold(result.histogram);
+        const int otsu = OtsuThreshold(result.histogram, params.minContrast);
         if (otsu < 0)
         {
-            // 한 가지 밝기뿐인 그림에는 배경과 다른 부분이 없으므로 결함도 없다.
+            // 배경과 뚜렷이 다른 부분이 없으므로 결함도 없다.
             result.hasContrast = false;
             result.mask = { gray.width, gray.height, std::vector<std::uint8_t>(gray.pixels.size(), 0) };
             return result;
@@ -342,7 +346,19 @@ std::string ToCsv(const InspectionParams& params, const InspectionResult& result
     csv << "허용 면적 합계(px)," << params.allowedArea << "\r\n";
     csv << "결함 종류," << polarity << "\r\n";
     csv << "임계값 방식," << method << "\r\n";
-    csv << "임계값," << result.threshold << "\r\n";
+    if (params.autoThreshold)
+    {
+        csv << "최소 밝기 차," << params.minContrast << "\r\n";
+    }
+    csv << "임계값,";
+    if (result.hasContrast)
+    {
+        csv << result.threshold << "\r\n";
+    }
+    else
+    {
+        csv << "없음(밝기 차이가 작음)\r\n";
+    }
     csv << "최소 면적(px)," << params.minArea << "\r\n";
     csv << "최대 면적(px),";
     if (params.maxArea > 0)

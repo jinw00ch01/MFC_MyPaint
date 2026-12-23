@@ -164,6 +164,15 @@ TEST(Otsu_reports_when_there_is_only_one_level)
     CHECK(OtsuThreshold(Histogram{}) == -1);
 }
 
+TEST(Otsu_ignores_splits_below_the_minimum_contrast)
+{
+    Histogram histogram{};
+    histogram[100] = 500;
+    histogram[140] = 500;
+    CHECK(OtsuThreshold(histogram, 40) == (100 + 139) / 2); // 차이가 꼭 40이면 나눈다.
+    CHECK(OtsuThreshold(histogram, 41) == -1);
+}
+
 // Otsu의 다른 정의(무리 안의 분산을 가장 작게)로 직접 구한 답과 비교한다.
 TEST(Otsu_matches_the_within_class_definition)
 {
@@ -461,6 +470,52 @@ TEST(Inspect_reports_no_defect_on_a_flat_image)
     }
 }
 
+// 밝기가 level에서 noise만큼 흔들리는 판. 실제 카메라 영상처럼 배경에 잡음이 있다.
+TestImage MakeNoisyPlate(int level, int noise)
+{
+    TestImage image(320, 240);
+    std::mt19937 random(1223);
+    std::uniform_int_distribution<int> value(level - noise, level + noise);
+    for (Pixel& pixel : image.pixels)
+    {
+        const int gray = value(random);
+        pixel = MakePixel(gray, gray, gray);
+    }
+    return image;
+}
+
+// 결함이 없는 판을 NG로 판정하지 않아야 한다. 보통의 Otsu는 배경 잡음을 반으로 가른다.
+TEST(Inspect_passes_a_clean_noisy_plate)
+{
+    const TestImage image = MakeNoisyPlate(200, 8);
+    const Rect all{ 0, 0, 320, 240 };
+    const int plainOtsu = OtsuThreshold(BuildHistogram(ToGray(image.ConstView(), all)));
+    CHECK(plainOtsu > 192 && plainOtsu < 208);
+
+    for (const DefectPolarity polarity : { DefectPolarity::Dark, DefectPolarity::Bright })
+    {
+        InspectionParams params;
+        params.polarity = polarity;
+        const InspectionResult result = Inspect(image.ConstView(), all, params);
+        CHECK(!result.hasContrast);
+        CHECK(result.defects.empty());
+        CHECK(result.isOk);
+    }
+}
+
+// 결함이 아주 작아도 배경 잡음이 아니라 결함을 가르는 임계값을 골라야 한다.
+TEST(Inspect_finds_one_tiny_defect_on_a_noisy_plate)
+{
+    TestImage image = MakeNoisyPlate(200, 8);
+    image.FillRect({ 100, 50, 6, 5 }, MakePixel(60, 60, 60));
+    const InspectionResult result = Inspect(image.ConstView(), { 0, 0, 320, 240 }, InspectionParams{});
+    CHECK(result.threshold == (60 + 191) / 2);
+    CHECK(result.candidateCount == 1);
+    CHECK(result.defects.size() == 1);
+    CHECK(result.totalArea == 30);
+    CHECK(!result.defects.empty() && SameBox(result.defects[0].box, { 100, 50, 6, 5 }));
+}
+
 TEST(Inspect_uses_the_manual_threshold)
 {
     TestImage image(50, 50, MakePixel(200, 200, 200));
@@ -508,6 +563,11 @@ TEST(Csv_lists_the_verdict_and_every_defect)
     CHECK(csv.find("최대 면적(px),제한 없음\r\n") != std::string::npos);
     CHECK(csv.find("\r\n1,34.50,24.50,20,20,30,10,300\r\n") != std::string::npos);
     CHECK(csv.find("\r\n5,262.00,209.50,250,200,25,20,500\r\n") != std::string::npos);
+
+    const TestImage flat(10, 10);
+    const std::string clean = ToCsv(params, Inspect(flat.ConstView(), { 0, 0, 10, 10 }, params));
+    CHECK(clean.find("판정,OK\r\n") != std::string::npos);
+    CHECK(clean.find("임계값,없음(밝기 차이가 작음)\r\n") != std::string::npos);
 }
 
 // ---------------------------------------------------------------- 채우기
