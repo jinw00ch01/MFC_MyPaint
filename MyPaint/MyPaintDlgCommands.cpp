@@ -413,6 +413,10 @@ void CMyPaintDlg::OnEditColorClicked()
 void CMyPaintDlg::OnInspectMode()
 {
     m_inspecting = !m_inspecting;
+    if (!m_inspecting && ::IsChild(m_inspectionPanel, ::GetFocus()))
+    {
+        m_canvas.SetFocus(); // 포커스가 숨은 패널에 남으면 방향키가 캔버스로 가지 않는다.
+    }
     m_inspectionPanel.ShowWindow(m_inspecting ? SW_SHOW : SW_HIDE);
     Layout();
     UpdateInspection();

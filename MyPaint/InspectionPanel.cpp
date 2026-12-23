@@ -86,6 +86,14 @@ BOOL CInspectionPanel::OnInitDialog()
     return TRUE;
 }
 
+// MFC는 포커스가 있는 창부터 부모 쪽으로 올라가며 이 함수를 부르고, TRUE를 받으면 멈춘다.
+// CDialog의 처리는 키마다 TRUE를 돌려주어 주 대화 상자의 단축키를 막으므로 건너뛴다.
+// Tab과 방향키는 주 대화 상자가 패널 안까지 처리한다(WS_EX_CONTROLPARENT).
+BOOL CInspectionPanel::PreTranslateMessage(MSG* message)
+{
+    return CWnd::PreTranslateMessage(message);
+}
+
 core::InspectionParams CInspectionPanel::Params() const
 {
     const auto number = [this](int id) { return static_cast<int>(GetDlgItemInt(id, nullptr, FALSE)); };

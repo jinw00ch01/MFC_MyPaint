@@ -554,13 +554,19 @@ void CCanvasView::NotifyChanged()
 void CCanvasView::SetInspection(const core::InspectionResult* result, bool showBinary)
 {
     m_inspection = result;
-    m_highlighted = -1;
+    m_highlighted = -1; // 결과가 바뀌면 결함의 번호도 바뀐다.
+    ShowBinary(showBinary);
+}
+
+void CCanvasView::ShowBinary(bool show)
+{
     m_binaryImage = DibImage();
-    if (result != nullptr && showBinary && !result->roi.IsEmpty())
+    if (show && m_inspection != nullptr && !m_inspection->roi.IsEmpty())
     {
-        m_binaryImage = DibImage(result->mask.width, result->mask.height, RGB(0, 0, 0));
+        const auto& mask = m_inspection->mask;
+        m_binaryImage = DibImage(mask.width, mask.height, RGB(0, 0, 0));
         core::Pixel* pixels = m_binaryImage.View().pixels;
-        std::transform(result->mask.pixels.begin(), result->mask.pixels.end(), pixels,
+        std::transform(mask.pixels.begin(), mask.pixels.end(), pixels,
             [](std::uint8_t value) { return value != 0 ? core::kRgbMask : core::Pixel{ 0 }; });
     }
     Invalidate(FALSE);

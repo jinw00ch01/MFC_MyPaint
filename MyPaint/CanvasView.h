@@ -57,6 +57,7 @@ public:
     // ---- 비전 검사 결과 겹쳐 보기 ----
     // result는 다음 호출 때까지 살아 있어야 한다. nullptr이면 겹쳐 그리지 않는다.
     void SetInspection(const core::InspectionResult* result, bool showBinary);
+    void ShowBinary(bool show); // 원본 대신 이진화 영상을 보여 준다
     void HighlightDefect(int index); // -1이면 강조하지 않는다
 
 protected:

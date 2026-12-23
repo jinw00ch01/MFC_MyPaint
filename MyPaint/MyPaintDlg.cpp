@@ -131,6 +131,7 @@ BEGIN_MESSAGE_MAP(CMyPaintDlg, CDialog)
     ON_COMMAND(ID_INSPECT_MODE, &CMyPaintDlg::OnInspectMode)
     ON_COMMAND(ID_INSPECT_BINARY, &CMyPaintDlg::OnInspectBinary)
     ON_COMMAND(ID_INSPECT_EXPORT, &CMyPaintDlg::OnInspectExport)
+    ON_BN_CLICKED(IDC_EXPORT_CSV, &CMyPaintDlg::OnInspectExport) // 패널의 단추를 Enter로 누르면 패널이 아니라 여기로 온다
     ON_COMMAND(ID_HELP_USAGE, &CMyPaintDlg::OnHelpUsage)
 END_MESSAGE_MAP()
 
@@ -208,7 +209,7 @@ void CMyPaintDlg::CreateControls()
     m_inspectionPanel.onParamsChanged = [this] { UpdateInspection(); };
     m_inspectionPanel.onShowBinaryChanged = [this]
     {
-        m_canvas.SetInspection(&m_inspection, m_inspectionPanel.IsBinaryShown());
+        m_canvas.ShowBinary(m_inspectionPanel.IsBinaryShown());
         UpdateCommands();
     };
     m_inspectionPanel.onDefectSelected = [this](int index) { m_canvas.HighlightDefect(index); };

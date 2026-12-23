@@ -26,6 +26,7 @@ public:
 protected:
     void DoDataExchange(CDataExchange* pDX) override;
     BOOL OnInitDialog() override;
+    BOOL PreTranslateMessage(MSG* message) override;
     void OnOK() override {}     // Enter와 Esc로 패널이 닫히지 않게 한다
     void OnCancel() override {}
 
