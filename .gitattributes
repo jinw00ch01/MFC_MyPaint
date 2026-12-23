@@ -1,0 +1,17 @@
+# 어떤 Git 설정으로 내려받아도 Visual Studio가 기대하는 줄바꿈(CRLF)이 되게 한다.
+* text=auto
+*.sln      text eol=crlf
+*.vcxproj  text eol=crlf
+*.filters  text eol=crlf
+*.rc       text eol=crlf
+*.rc2      text eol=crlf
+*.h        text eol=crlf
+*.cpp      text eol=crlf
+*.ps1      text eol=crlf
+*.ico      binary
+*.png      binary
+*.bmp      binary
+*.jpg      binary
+
+# 대화 기록은 내보낸 그대로 둔다.
+ai_sessions/** -text
