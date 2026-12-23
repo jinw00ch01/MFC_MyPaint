@@ -111,46 +111,37 @@ HBITMAP CreateIconBitmap(Icon icon, int size)
 
 } // namespace
 
-BOOL CIconToolBar::Create(CWnd* parent, UINT id, const std::vector<ToolButton>& buttons, int columns)
+BOOL CIconToolBar::Create(CWnd* parent, UINT id, const ToolButton* buttons, int count, bool vertical)
 {
     const DWORD style = WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS | CCS_NODIVIDER | CCS_NORESIZE
-        | CCS_NOPARENTALIGN | (columns > 0 ? TBSTYLE_WRAPABLE : 0);
+        | CCS_NOPARENTALIGN;
     if (!CToolBarCtrl::Create(style, CRect(0, 0, 0, 0), parent, id))
     {
         return FALSE;
     }
     SetButtonStructSize(sizeof(TBBUTTON));
     SetMaxTextRows(0); // 단추에는 글을 표시하지 않고 풍선 도움말로만 보여 준다.
-    m_columns = columns;
 
     std::vector<TBBUTTON> items;
-    int column = 0;
-    for (const ToolButton& button : buttons)
+    for (const ToolButton* button = buttons; button != buttons + count; ++button)
     {
         TBBUTTON item{};
-        if (button.command == 0)
+        if (button->command == 0)
         {
             item.fsStyle = BTNS_SEP;
-            if (columns > 0 && !items.empty())
-            {
-                items.back().fsState |= TBSTATE_WRAP;
-                item.fsState = TBSTATE_WRAP;
-                column = 0;
-            }
         }
         else
         {
             item.iBitmap = static_cast<int>(m_buttons.size());
-            item.idCommand = static_cast<int>(button.command);
+            item.idCommand = static_cast<int>(button->command);
             item.fsState = TBSTATE_ENABLED;
-            item.fsStyle = button.style;
-            item.iString = reinterpret_cast<INT_PTR>(button.tip);
-            if (columns > 0 && ++column == columns)
-            {
-                item.fsState |= TBSTATE_WRAP;
-                column = 0;
-            }
-            m_buttons.push_back(button);
+            item.fsStyle = button->style;
+            item.iString = reinterpret_cast<INT_PTR>(button->tip);
+            m_buttons.push_back(*button);
+        }
+        if (vertical)
+        {
+            item.fsState |= TBSTATE_WRAP; // 단추마다 줄을 바꿔 세로로 늘어놓는다.
         }
         items.push_back(item);
     }

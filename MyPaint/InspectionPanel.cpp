@@ -281,11 +281,11 @@ void CInspectionPanel::SetListColumns()
 {
     CRect client;
     m_list.GetClientRect(&client);
-    const int unit = (client.Width() - ::GetSystemMetricsForDpi(SM_CXVSCROLL, ::GetDpiForWindow(m_hWnd))) / 100;
-    m_list.SetColumnWidth(kNumberColumn, 16 * unit);
-    m_list.SetColumnWidth(kCenterColumn, 34 * unit);
-    m_list.SetColumnWidth(kSizeColumn, 28 * unit);
-    m_list.SetColumnWidth(kAreaColumn, 22 * unit);
+    const int width = client.Width() - ::GetSystemMetricsForDpi(SM_CXVSCROLL, ::GetDpiForWindow(m_hWnd));
+    m_list.SetColumnWidth(kNumberColumn, width * 14 / 100);
+    m_list.SetColumnWidth(kCenterColumn, width * 40 / 100);
+    m_list.SetColumnWidth(kSizeColumn, width * 27 / 100);
+    m_list.SetColumnWidth(kAreaColumn, width * 19 / 100);
 }
 
 void CInspectionPanel::UpdateFonts()

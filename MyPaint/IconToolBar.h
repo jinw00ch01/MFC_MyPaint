@@ -52,13 +52,11 @@ struct ToolButton
 class CIconToolBar : public CToolBarCtrl
 {
 public:
-    // columns가 0이면 가로 한 줄, 아니면 그 열 수로 줄을 바꾼 세로 도구 상자.
-    BOOL Create(CWnd* parent, UINT id, const std::vector<ToolButton>& buttons, int columns = 0);
+    BOOL Create(CWnd* parent, UINT id, const ToolButton* buttons, int count, bool vertical);
     void UpdateDpi(); // 현재 DPI에 맞춰 아이콘과 단추 크기를 다시 만든다
     CSize PreferredSize() const;
 
 private:
     CImageList m_images;
     std::vector<ToolButton> m_buttons; // 구분선 제외
-    int m_columns = 0;
 };

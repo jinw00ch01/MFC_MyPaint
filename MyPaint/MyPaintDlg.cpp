@@ -23,7 +23,7 @@ enum Pane
     kPaneCount,
 };
 
-const std::vector<ToolButton> kCommandButtons{
+constexpr ToolButton kCommandButtons[]{
     { ID_FILE_NEW, Icon::New, L"새로 만들기 (Ctrl+N)" },
     { ID_FILE_OPEN, Icon::Open, L"열기 (Ctrl+O)" },
     { ID_FILE_SAVE, Icon::Save, L"저장 (Ctrl+S)" },
@@ -47,7 +47,7 @@ const std::vector<ToolButton> kCommandButtons{
     { ID_INSPECT_MODE, Icon::Inspect, L"비전 검사 모드 (F5)", BTNS_CHECK },
 };
 
-const std::vector<ToolButton> kToolButtons{
+constexpr ToolButton kToolButtons[]{
     { ID_TOOL_SELECT, Icon::Select, L"선택", BTNS_CHECKGROUP },
     { ID_TOOL_TEXT, Icon::Text, L"텍스트", BTNS_CHECKGROUP },
     { ID_TOOL_PENCIL, Icon::Pencil, L"연필", BTNS_CHECKGROUP },
@@ -172,7 +172,7 @@ BOOL CMyPaintDlg::OnInitDialog()
     ::GetMonitorInfo(::MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), &monitor);
     const CRect work(monitor.rcWork);
     const int width = std::min(Scale(1240), work.Width() * 9 / 10);
-    const int height = std::min(Scale(800), work.Height() * 9 / 10);
+    const int height = std::min(Scale(800), work.Height() * 19 / 20);
     SetWindowPos(nullptr, work.left + (work.Width() - width) / 2, work.top + (work.Height() - height) / 2, width, height,
         SWP_NOZORDER);
 
@@ -192,8 +192,8 @@ BOOL CMyPaintDlg::OnInitDialog()
 
 void CMyPaintDlg::CreateControls()
 {
-    m_commandBar.Create(this, IDC_COMMAND_BAR, kCommandButtons);
-    m_toolBox.Create(this, IDC_TOOL_BOX, kToolButtons, 2);
+    m_commandBar.Create(this, IDC_COMMAND_BAR, kCommandButtons, static_cast<int>(std::size(kCommandButtons)), false);
+    m_toolBox.Create(this, IDC_TOOL_BOX, kToolButtons, static_cast<int>(std::size(kToolButtons)), true);
     m_canvas.Create(this, IDC_CANVAS);
     m_statusBar.Create(WS_CHILD | WS_VISIBLE | CCS_BOTTOM | SBARS_SIZEGRIP, CRect(0, 0, 0, 0), this, IDC_STATUS_BAR);
     m_statusBar.SetFont(GetFont());
@@ -299,7 +299,7 @@ void CMyPaintDlg::OnGetMinMaxInfo(MINMAXINFO* info)
 {
     CDialog::OnGetMinMaxInfo(info);
     info->ptMinTrackSize.x = Scale(860);
-    info->ptMinTrackSize.y = Scale(600);
+    info->ptMinTrackSize.y = Scale(620);
 }
 
 LRESULT CMyPaintDlg::OnDpiChanged(WPARAM /*wParam*/, LPARAM /*lParam*/)
