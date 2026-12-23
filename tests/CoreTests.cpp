@@ -456,6 +456,8 @@ TEST(Inspect_clips_the_roi_to_the_image)
     const InspectionResult outside = Inspect(image.ConstView(), { 500, 500, 10, 10 }, InspectionParams{});
     CHECK(outside.roi.IsEmpty());
     CHECK(outside.defects.empty());
+    CHECK(!outside.IsInspected() && !outside.isOk); // 검사하지 않은 것을 합격으로 판정하지 않는다.
+    CHECK(ToCsv(InspectionParams{}, outside).find("판정,검사 안 함\r\n") != std::string::npos);
 }
 
 TEST(Inspect_reports_no_defect_on_a_flat_image)

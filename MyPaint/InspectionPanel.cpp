@@ -129,11 +129,15 @@ void CInspectionPanel::ShowResult(const core::InspectionResult& result)
     SetDlgItemText(IDC_THRESHOLD_VALUE, threshold);
     GetDlgItem(IDC_MIN_CONTRAST)->EnableWindow(IsDlgButtonChecked(IDC_AUTO_THRESHOLD) != 0);
 
-    SetDlgItemText(IDC_VERDICT, result.isOk ? L"OK" : L"NG");
+    SetDlgItemText(IDC_VERDICT, !result.IsInspected() ? L"-" : result.isOk ? L"OK" : L"NG");
     GetDlgItem(IDC_VERDICT)->Invalidate();
 
     CString summary;
-    if (!result.hasContrast)
+    if (!result.IsInspected())
+    {
+        summary = L"선택 영역이 그림 밖에 있어 검사하지 않았습니다.";
+    }
+    else if (!result.hasContrast)
     {
         summary = L"배경과 밝기가 뚜렷이 다른 부분이 없습니다.";
     }
@@ -240,7 +244,11 @@ HBRUSH CInspectionPanel::OnCtlColor(CDC* dc, CWnd* control, UINT type)
     {
         dc->SetTextColor(RGB(255, 255, 255));
         dc->SetBkMode(TRANSPARENT);
-        return m_result == nullptr || m_result->isOk ? m_okBrush : m_ngBrush;
+        if (m_result == nullptr || !m_result->IsInspected())
+        {
+            return m_noVerdictBrush;
+        }
+        return m_result->isOk ? m_okBrush : m_ngBrush;
     }
     return CDialog::OnCtlColor(dc, control, type);
 }

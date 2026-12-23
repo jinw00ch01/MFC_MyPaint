@@ -65,10 +65,15 @@ void SelectTool::OnDrag(const PointerEvent& e)
 void SelectTool::OnRelease(const PointerEvent& e)
 {
     OnDrag(e);
+    m_moving = false;
 }
 
 void SelectTool::Cancel()
 {
+    if (m_moving && m_document.IsFloating())
+    {
+        m_document.MoveSelectionTo(m_selectionStart); // 끄는 중이었으면 끌기 전 자리로 되돌린다.
+    }
     m_moving = false;
     m_document.Deselect();
 }

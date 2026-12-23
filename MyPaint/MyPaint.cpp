@@ -55,7 +55,10 @@ BOOL CMyPaintApp::InitInstance()
     CMyPaintDlg dlg;
     if (__argc > 1)
     {
-        dlg.SetStartupFile(__wargv[1]); // 탐색기의 '연결 프로그램'으로 열었을 때
+        // 탐색기의 '연결 프로그램'으로 열었을 때. 상대 경로는 현재 폴더가 바뀌면 다른 파일을 가리키므로 미리 바꿔 둔다.
+        wchar_t fullPath[MAX_PATH]{};
+        const DWORD length = ::GetFullPathName(__wargv[1], MAX_PATH, fullPath, nullptr);
+        dlg.SetStartupFile(length > 0 && length < MAX_PATH ? fullPath : __wargv[1]);
     }
     m_pMainWnd = &dlg;
     dlg.DoModal();

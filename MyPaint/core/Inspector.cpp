@@ -290,6 +290,7 @@ InspectionResult Inspect(const ConstImageView& image, const Rect& roi, const Ins
     result.threshold = params.threshold;
     if (result.roi.IsEmpty())
     {
+        result.isOk = false; // 검사한 픽셀이 없으므로 합격이라고 할 수 없다.
         return result;
     }
 
@@ -339,7 +340,7 @@ std::string ToCsv(const InspectionParams& params, const InspectionResult& result
     const char* method = params.autoThreshold ? "Otsu 자동" : "수동";
 
     csv << "항목,값\r\n";
-    csv << "판정," << (result.isOk ? "OK" : "NG") << "\r\n";
+    csv << "판정," << (!result.IsInspected() ? "검사 안 함" : result.isOk ? "OK" : "NG") << "\r\n";
     csv << "결함 개수," << result.defects.size() << "\r\n";
     csv << "결함 면적 합계(px)," << result.totalArea << "\r\n";
     csv << "허용 개수," << params.allowedCount << "\r\n";

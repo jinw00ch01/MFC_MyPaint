@@ -15,7 +15,7 @@ public:
     HCURSOR Cursor(CPoint imagePoint) const override;
 
 private:
-    bool m_moving = false; // false면 새 영역을 고르는 중
+    bool m_moving = false; // 고른 영역을 끌어 옮기는 중
     bool m_leaveCopy = false;
     CPoint m_start;
     CPoint m_selectionStart;

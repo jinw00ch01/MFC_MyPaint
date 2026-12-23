@@ -61,7 +61,10 @@ struct InspectionResult
     int candidateCount = 0;    // 면적 필터를 적용하기 전의 덩어리 수
     std::vector<Blob> defects; // 면적 필터를 통과한 결함(그림 좌표). 결함 번호는 순서 + 1이다.
     long long totalArea = 0;   // 결함 면적의 합
-    bool isOk = true;          // 판정
+    bool isOk = true;          // 판정. 검사하지 않았으면 false
+
+    // 검사 영역이 그림과 겹치지 않으면 검사하지 않는다. 이때는 OK도 NG도 아니다.
+    bool IsInspected() const { return !roi.IsEmpty(); }
 };
 
 // ---- 단계별 함수 ----

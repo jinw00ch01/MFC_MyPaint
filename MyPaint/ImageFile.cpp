@@ -101,6 +101,17 @@ void ApplyExifOrientation(Gdiplus::Image& image)
     }
 }
 
+// path와 같은 폴더에 아직 없는 이름으로 빈 임시 파일을 만든다. 실패하면 빈 문자열을 돌려준다.
+CString CreateTemporaryFileFor(const CString& path)
+{
+    CString folder(path);
+    ::PathRemoveFileSpec(folder.GetBuffer());
+    folder.ReleaseBuffer();
+
+    wchar_t name[MAX_PATH]{};
+    return ::GetTempFileName(folder.IsEmpty() ? L"." : folder.GetString(), L"mpt", 0, name) != 0 ? CString(name) : CString();
+}
+
 } // namespace
 
 bool CanSaveAs(const CString& path)
@@ -181,11 +192,14 @@ bool Save(const CString& path, const DibImage& image, CString& error)
     const bool isJpeg = wcscmp(mimeType, L"image/jpeg") == 0;
 
     // 저장하다 실패해도 원래 파일이 남도록 임시 파일에 쓴 뒤 바꿔치기한다.
-    const CString temporary = path + L".tmp";
-    if (output->Save(temporary, &encoder, isJpeg ? &parameters : nullptr) != Gdiplus::Ok
+    const CString temporary = CreateTemporaryFileFor(path);
+    if (temporary.IsEmpty() || output->Save(temporary, &encoder, isJpeg ? &parameters : nullptr) != Gdiplus::Ok
         || !::MoveFileEx(temporary, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))
     {
-        ::DeleteFile(temporary);
+        if (!temporary.IsEmpty())
+        {
+            ::DeleteFile(temporary);
+        }
         error = L"파일을 쓸 수 없습니다. 쓰기 권한과 남은 디스크 공간을 확인해 주세요.";
         return false;
     }

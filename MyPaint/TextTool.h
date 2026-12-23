@@ -14,6 +14,7 @@ public:
     std::function<void()> onTextChanged;
 
     void SetTextColor(COLORREF color);
+    void CompleteComposition(); // 조합 중인 한글을 확정해 글에 넣는다
 
 protected:
     afx_msg HBRUSH CtlColor(CDC* dc, UINT type);

@@ -52,6 +52,7 @@ private:
     const core::InspectionResult* m_result = nullptr;
     CBrush m_okBrush{ RGB(16, 137, 62) };
     CBrush m_ngBrush{ RGB(209, 17, 35) };
+    CBrush m_noVerdictBrush{ RGB(120, 130, 145) };
 
     int m_width = 0;       // 리소스에 정한 너비를 현재 DPI의 픽셀로 바꾼 값
     bool m_updating = true; // 코드가 컨트롤을 바꾸는 동안 알림을 무시한다

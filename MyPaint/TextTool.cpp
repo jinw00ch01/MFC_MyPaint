@@ -3,6 +3,9 @@
 
 #include "CanvasView.h"
 
+#include <imm.h>
+#pragma comment(lib, "imm32.lib")
+
 #ifdef _DEBUG
 #define new DEBUG_NEW
 #endif
@@ -32,6 +35,24 @@ void CTextBox::SetTextColor(COLORREF color)
     m_backBrush.DeleteObject();
     m_backBrush.CreateSolidBrush(m_backColor);
     Invalidate();
+}
+
+void CTextBox::CompleteComposition()
+{
+    const HIMC context = ::ImmGetContext(m_hWnd);
+    if (context == nullptr)
+    {
+        return;
+    }
+    ::ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
+    ::ImmReleaseContext(m_hWnd, context);
+
+    // 확정된 글자는 바로 들어오지 않고 WM_CHAR로 큐에 쌓이므로, 글을 읽기 전에 처리해 둔다.
+    MSG message{};
+    while (::PeekMessage(&message, m_hWnd, WM_CHAR, WM_CHAR, PM_REMOVE))
+    {
+        ::DispatchMessage(&message);
+    }
 }
 
 HBRUSH CTextBox::CtlColor(CDC* dc, UINT /*type*/)
@@ -106,6 +127,7 @@ void TextTool::Finish()
     {
         return;
     }
+    m_textBox.CompleteComposition();
     if (m_textBox.GetWindowTextLength() > 0)
     {
         m_document.BeginEdit();

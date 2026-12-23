@@ -481,7 +481,7 @@ void CMyPaintDlg::OnHScroll(UINT code, UINT position, CScrollBar* bar)
     if (bar != nullptr && bar->GetSafeHwnd() == m_widthSlider.GetSafeHwnd())
     {
         SetWidth(m_widthSlider.GetPos());
-        if (code == TB_ENDTRACK)
+        if (code == TB_THUMBPOSITION) // 마우스로 끌어 놓았을 때만 온다. 방향키로 조절할 때는 포커스를 두어야 한다.
         {
             m_canvas.SetFocus(); // 굵기를 고른 뒤 방향키로 선택 영역을 바로 옮길 수 있게 한다.
         }
